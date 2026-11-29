@@ -149,6 +149,13 @@ final class TranscriptFeed {
     var acting = false
     /// The key that switches Claude's permission mode, from its keybindings; nil when none does.
     private(set) var modeKey: String?
+    /// What those keybindings give Shift-Tab instead of the mode
+    /// (`command:effort-cycle`; "" when they take it away).
+    private(set) var shiftTabJob: String?
+    /// The key `addModeKey` would give the mode, while none switches it.
+    private(set) var modeKeyToAdd: String?
+    /// Claude's mode key goes through Bypass Permissions: Claude was started with a flag for it.
+    var bypassInCycle: Bool { ClaudeModes.bypassInCycle(record?.foreground?.argv ?? []) }
     /// What went wrong answering Claude from here.
     var actionError: String?
     /// The prompt /rewind's list was asked to go back to, until its second step says how.
@@ -934,19 +941,90 @@ final class TranscriptFeed {
     /// Reads which key cycles Claude's mode from the keybindings beside its
     /// session's configuration folder.
     private func loadModeKey(_ s: ClaudeSession) async {
-        // <config>/projects/<folder>/<session>.jsonl
-        let config = ((((s.path as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent) as NSString).deletingLastPathComponent
-        let path = config + "/keybindings.json"
-        var json: JSON?
-        if let machine = s.machine {
-            if let r = try? await model.connection?.call("file.read", ["on": .string(machine), "path": .string(path)]), let text = r["text"]?.string {
-                json = try? JSON(text: text)
-            }
-        } else {
-            json = await Task.detached { (try? Data(contentsOf: URL(filePath: path))).flatMap { try? JSON(data: $0) } }.value
-        }
+        let text = try? await readKeybindings(s)
+        let json = text.flatMap { try? JSON(text: $0) }
         guard session == s else { return }
         modeKey = ClaudeKeys.cycleMode(bindings: json)
+        shiftTabJob = modeKey == nil ? ClaudeKeybindings.shiftTabJob(json) : nil
+        modeKeyToAdd = modeKey == nil ? ClaudeKeybindings.freeModeKey(json) : nil
+    }
+
+    /// Reads the mode key again: another conversation gave the mode one.
+    func reloadModeKey() async {
+        guard let s = session, s.format == .claude else { return }
+        await loadModeKey(s)
+    }
+
+    /// The keybindings beside the session's configuration folder:
+    /// `<config>/projects/<folder>/<session>.jsonl` → `<config>/keybindings.json`.
+    private func keybindingsPath(_ s: ClaudeSession) -> String {
+        let config = ((((s.path as NSString).deletingLastPathComponent as NSString).deletingLastPathComponent) as NSString).deletingLastPathComponent
+        return config + "/keybindings.json"
+    }
+
+    /// The file's text; nil when there is none.
+    private func readKeybindings(_ s: ClaudeSession) async throws -> String? {
+        let path = keybindingsPath(s)
+        if let machine = s.machine {
+            guard let c = model.connection else { throw fail("Swiftr isn't connected to the core.") }
+            let r: JSON
+            do {
+                r = try await c.call("file.read", ["on": .string(machine), "path": .string(path)])
+            } catch let error as CoreError where error.kind == "not_found" {
+                return nil
+            }
+            return r["text"]?.string
+        }
+        return try await Task.detached { try Self.readLocalKeybindings(at: URL(filePath: path)) }.value
+    }
+
+    private nonisolated static func readLocalKeybindings(at url: URL) throws -> String? {
+        do {
+            return try String(contentsOf: url, encoding: .utf8)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        }
+    }
+
+    /// Gives Claude's mode a key of its own (`ctrl+x m`) when the person's
+    /// keybindings give Shift-Tab another job: one line added to their
+    /// `keybindings.json`, the rest left as it was. Claude Code reads the
+    /// file again at once, and so do the other conversations here.
+    func addModeKey() async {
+        guard let s = session, s.format == .claude, !acting else { return }
+        acting = true
+        actionError = nil
+        defer { acting = false }
+        let path = keybindingsPath(s)
+        do {
+            let text = try await readKeybindings(s)
+            let json = text.flatMap { try? JSON(text: $0) }
+            if ClaudeKeys.cycleMode(bindings: json) == nil {
+                guard let key = ClaudeKeybindings.freeModeKey(json),
+                      let changed = ClaudeKeybindings.adding(modeKey: key, to: text)
+                else {
+                    throw fail("Swiftr couldn't change \(path). Add \"ctrl+x m\": \"chat:cycleMode\" to its Chat bindings yourself.")
+                }
+                let changedWhileEditing = ActionError(message: "Claude's keybindings changed while adding the shortcut. Try again.")
+                guard session == s else { throw fail("Claude's session changed. Open its mode menu again.") }
+                if let machine = s.machine {
+                    guard let c = model.connection else { throw fail("Swiftr isn't connected to the core.") }
+                    guard try await readKeybindings(s) == text else { throw changedWhileEditing }
+                    guard session == s else { throw fail("Claude's session changed. Open its mode menu again.") }
+                    _ = try await c.call("file.write", ["on": .string(machine), "path": .string(path), "data": .string(Data(changed.utf8).base64EncodedString())])
+                } else {
+                    try await Task.detached {
+                        // Preserve a dotfiles symlink and replace its target atomically.
+                        let url = URL(filePath: path).resolvingSymlinksInPath()
+                        guard try Self.readLocalKeybindings(at: url) == text else { throw changedWhileEditing }
+                        try Data(changed.utf8).write(to: url, options: .atomic)
+                    }.value
+                }
+            }
+            await model.feeds.reloadModeKeys()
+        } catch {
+            actionError = (error as? ActionError)?.message ?? (error as? CoreError)?.message ?? error.localizedDescription
+        }
     }
 
     // MARK: Claude's screen
@@ -1708,6 +1786,11 @@ final class MessageFeeds {
 
     func reconnected() {
         for f in feeds.values { f.reconnected() }
+    }
+
+    /// Each Claude reads its mode key again: one was just added.
+    func reloadModeKeys() async {
+        for f in feeds.values { await f.reloadModeKey() }
     }
 
     func prune() {

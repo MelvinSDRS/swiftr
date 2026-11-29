@@ -181,8 +181,15 @@ private struct Chip<Items: View>: View {
 /// A chip's words: soft until lit.
 private struct ChipLabel: View {
     let symbol: String?
+    /// A mark in place of a symbol: Claude's `⏸` or `⏵⏵`.
+    var mark: String?
+    /// The mark's own color: the mode's, as Claude's footer has it.
+    var markTint: Color?
     let text: String
     var tint: Color?
+    /// A color for the words as it is, not darkened in light mode: a
+    /// mode's own, picked for the theme.
+    var textTint: Color?
     /// The model's name reads as the field's text; the rest is softer.
     var strong = false
     /// A chevron after it, as the Codex app's model menu has.
@@ -195,6 +202,11 @@ private struct ChipLabel: View {
     var body: some View {
         HStack(spacing: 4) {
             if let symbol { Image(systemName: symbol) }
+            if let mark, let markTint {
+                Text(mark).foregroundStyle(markTint)
+            } else if let mark {
+                Text(mark)
+            }
             Text(text)
                 .lineLimit(1)
             if let detail, !detail.isEmpty {
@@ -208,7 +220,9 @@ private struct ChipLabel: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .foregroundStyle(tint.map { AnyShapeStyle(.readable($0)) } ?? (strong || lit ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)))
+        .foregroundStyle(textTint.map { AnyShapeStyle($0) }
+            ?? tint.map { AnyShapeStyle(.readable($0)) }
+            ?? (strong || lit ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)))
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
         .background(Color.primary.opacity(lit ? 0.07 : 0), in: .capsule)
@@ -251,7 +265,8 @@ private struct MenuChip: View {
                 model.setPaneMode(.terminal, for: feed.address)
             }
             .environment(\.cardInPopover, true)
-            .frame(width: size * 32)
+            // The effort card is a stair and two buttons: narrower.
+            .frame(width: size * (kind == .effort ? 26 : 32))
         }
         // The pane shows its terminal: Claude's menu is there to see.
         .onChange(of: feed.paneShowsMessages) { _, shown in
@@ -265,57 +280,423 @@ private struct MenuChip: View {
     Task { try? await feed.send(command) }
 }
 
+/// Claude's permission mode, named and marked as Claude's footer has it
+/// (`⏸` stops to ask, `⏵⏵` goes ahead), the mark in the mode's color; a
+/// click opens `ModeCard`. Bypass Permissions is red, words and all.
 private struct ModeChip: View {
+    @Environment(\.colorScheme) private var scheme
     let feed: TranscriptFeed
     let mode: String
     let idle: Bool
     let size: Double
+    @State private var hovering = false
+    @State private var shown = false
 
-    /// The modes Shift-Tab goes through, in its order.
-    static let modes: [(id: String, name: String, symbol: String)] = [
-        ("default", "Manual", "hand.raised"),
-        ("acceptEdits", "Accept Edits", "pencil.and.list.clipboard"),
-        ("plan", "Plan", "list.bullet.clipboard"),
-        ("auto", "Auto", "bolt"),
-    ]
-
-    static func name(_ mode: String) -> String {
-        switch mode {
-        case "bypassPermissions": "Bypass Permissions"
-        case "dontAsk": "Don't Ask"
-        default: modes.first { $0.id == mode }?.name ?? mode
-        }
+    struct Mode: Identifiable {
+        let id: String
+        let name: String
+        /// Claude Code's mark for it under its input box.
+        let mark: String
+        /// What it lets Claude do.
+        let about: String
+        /// Claude asks nothing: red.
+        var danger = false
     }
 
-    static func symbol(_ mode: String) -> String {
-        switch mode {
-        case "bypassPermissions": "exclamationmark.shield"
-        case "dontAsk": "bolt.badge.checkmark"
-        default: modes.first { $0.id == mode }?.symbol ?? "hand.raised"
+    static let stops = "⏸\u{FE0E}"
+    static let goes = "⏵\u{FE0E}⏵\u{FE0E}"
+
+    /// The modes Claude's mode key goes through, in its order.
+    static let modes: [Mode] = [
+        Mode(id: "default", name: "Manual", mark: stops, about: "Asks before each edit and command"),
+        Mode(id: "acceptEdits", name: "Accept edits", mark: goes, about: "Edits files freely; asks before commands"),
+        Mode(id: "plan", name: "Plan", mark: stops, about: "Plans without changing anything"),
+        Mode(id: "auto", name: "Auto", mark: goes, about: "Goes ahead; a check stops risky steps"),
+    ]
+
+    /// In the key's round only for a Claude started with a flag for it.
+    static let bypass = Mode(id: "bypassPermissions", name: "Bypass permissions", mark: goes, about: "Asks nothing", danger: true)
+    /// Only from Claude's settings or flags.
+    static let dontAsk = Mode(id: "dontAsk", name: "Don't ask", mark: goes, about: "Runs only what your rules allow")
+
+    static func info(_ mode: String) -> Mode {
+        (modes + [bypass, dontAsk]).first { $0.id == mode } ?? Mode(id: mode, name: mode, mark: stops, about: "")
+    }
+
+    var body: some View {
+        let m = Self.info(mode)
+        Button {
+            shown.toggle()
+        } label: {
+            let tint = ClaudeLook.mode(m.id, dark: scheme == .dark)
+            ChipLabel(symbol: nil, mark: m.mark, markTint: tint, text: m.name,
+                      textTint: m.danger ? tint : nil, lit: hovering || shown)
         }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { hovering = $0 }
+        .help(m.about.isEmpty ? "Mode" : "\(m.name): \(m.about)")
+        .popover(isPresented: $shown, arrowEdge: .top) {
+            ModeCard(feed: feed, mode: mode, idle: idle, size: size)
+        }
+    }
+}
+
+/// Claude's modes, each with Claude's mark for it in the color its footer
+/// gives it, and its digit as a small key at the end of its row; the one
+/// in use is washed in that color. ↑ ↓ point at a row as the pointer does,
+/// and one line under them says what the mode pointed at (else the one in
+/// use) lets Claude do. A click, Return or a row's digit presses Claude's
+/// mode key until Claude gets there, then the card closes. When the
+/// person's keybindings give Shift-Tab another job, no key switches the
+/// mode: Plan still goes by `/plan`, and the card offers a key of its own
+/// for the rest. Bypass Permissions sits apart, in red:
+/// Claude restarts into it (↻) unless it was started with a flag that puts
+/// it in the key's round.
+private struct ModeCard: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    let feed: TranscriptFeed
+    let mode: String
+    let idle: Bool
+    let size: Double
+    @Namespace private var mark
+    /// The mode a click asked for, while Claude gets there.
+    @State private var asked: String?
+    /// The row under the pointer, or the one ↑ ↓ moved to: its line shows
+    /// under the rows, and Return takes it.
+    @State private var hovered: String?
+    @FocusState private var focused: Bool
+
+    /// The key's modes, then Bypass Permissions; Don't Ask only while Claude is in it.
+    private var rows: [ModeChip.Mode] {
+        ModeChip.modes + [ModeChip.bypass] + (mode == ModeChip.dontAsk.id ? [ModeChip.dontAsk] : [])
     }
 
     var body: some View {
         let key = feed.modeKey
-        Chip(symbol: Self.symbol(mode), text: Self.name(mode), help: "Permission mode", tint: mode == "default" ? nil : mode == "plan" ? .purple : .orange) {
-            ForEach(Self.modes, id: \.id) { m in
-                Button {
-                    if let key {
-                        Task { try? await feed.setMode(m.id, key: key) }
-                    } else if m.id == "plan" {
-                        run(feed, "/plan")
-                    }
-                } label: {
-                    Label(m.name, systemImage: m.id == mode ? "checkmark" : m.symbol)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center) {
+                Text("Mode")
+                    .font(.system(size: size, weight: .semibold))
+                Spacer(minLength: 8)
+                if let key {
+                    KeyChip(key: Self.keyLabel(key), size: size)
+                        .help("\(Self.keyLabel(key)) switches the mode in Claude's terminal too")
+                        // Its right edge on the rows' keys.
+                        .padding(.trailing, size * 0.6)
                 }
-                .disabled(feed.acting || (key == nil && !(m.id == "plan" && idle)))
             }
+            VStack(spacing: 2) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { i, m in
+                    if m.id == ModeChip.bypass.id {
+                        Divider()
+                            .opacity(0.6)
+                            .padding(.vertical, 4)
+                    }
+                    row(m, number: i + 1, key: key)
+                }
+            }
+            .contentShape(.rect)
+            .onHover { if !$0 { hovered = nil } }
+            .animation(.snappy(duration: 0.22), value: mode)
+            let shown = rows.first { $0.id == hovered } ?? ModeChip.info(mode)
+            Text(about(shown, key: key))
+                .font(.system(size: size * 0.8))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, size * 0.6)
+                .contentTransition(.opacity)
+                .animation(.easeOut(duration: 0.15), value: shown.id)
             if key == nil {
-                Divider()
-                Text("Shift-Tab has another job in your Claude Code keybindings.")
-                Text("Bind a key to chat:cycleMode to switch modes from here.")
+                keySetup
+                    .transition(.opacity)
+            }
+            ActionProblem(feed: feed, size: size)
+        }
+        .animation(.snappy(duration: 0.22), value: key == nil)
+        .padding(16)
+        .frame(width: size * 24)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onKeyPress(phases: .down) { press in
+            guard press.modifiers.intersection([.command, .control, .option]).isEmpty else { return .ignored }
+            switch press.key {
+            case .upArrow:
+                step(-1, key: key)
+                return .handled
+            case .downArrow:
+                step(1, key: key)
+                return .handled
+            // Return, or the keypad's Enter.
+            case .return, KeyEquivalent("\u{3}"):
+                enter(key: key)
+                return .handled
+            default:
+                break
+            }
+            guard let n = Int(press.characters), rows.indices.contains(n - 1) else { return .ignored }
+            if can(rows[n - 1], key: key) { choose(rows[n - 1], key: key) }
+            return .handled
+        }
+        .onAppear { focused = true }
+        .onDisappear { model.requestFocus() }
+        // Claude got there: the card has done its job.
+        .onChange(of: mode) { _, now in
+            guard now == asked else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(280))
+                dismiss()
             }
         }
+    }
+
+    /// Bypass Permissions is in the mode key's round: Claude was started with a flag for it.
+    private func bypassByKey(_ key: String?) -> Bool {
+        key != nil && feed.bypassInCycle
+    }
+
+    /// Claude can restart into Bypass Permissions now: its turn is over,
+    /// nothing of it runs in the background, and its conversation is known.
+    private var canRestart: Bool {
+        idle && feed.runningInBackground.isEmpty && (feed.session != nil || feed.nothingSent)
+    }
+
+    /// Within reach here, a switch under way or not.
+    private func reachable(_ m: ModeChip.Mode, key: String?) -> Bool {
+        switch m.id {
+        case ModeChip.bypass.id: bypassByKey(key) || canRestart
+        case "plan": key != nil || idle
+        default: key != nil
+        }
+    }
+
+    private func can(_ m: ModeChip.Mode, key: String?) -> Bool {
+        m.id != mode && !feed.acting && asked == nil && reachable(m, key: key)
+    }
+
+    /// Claude restarts to get to `m`.
+    private func restarts(_ m: ModeChip.Mode, key: String?) -> Bool {
+        m.id == ModeChip.bypass.id && m.id != mode && !bypassByKey(key)
+    }
+
+    private func about(_ m: ModeChip.Mode, key: String?) -> String {
+        restarts(m, key: key) ? m.about + " · Claude restarts for it" : m.about
+    }
+
+    private func help(_ m: ModeChip.Mode, key: String?) -> String {
+        guard restarts(m, key: key) else { return "\(m.name): \(m.about)" }
+        if !idle { return "Claude restarts for this: once it's done" }
+        if !feed.runningInBackground.isEmpty { return "Claude restarts for this, which would stop its background jobs" }
+        return "Quits Claude and resumes this conversation with \(ClaudeModes.bypassFlag), with the same model and effort"
+    }
+
+    /// ↑ ↓: the row above or below the one pointed at (else the one in
+    /// use), past those out of reach; no further than the ends.
+    private func step(_ by: Int, key: String?) {
+        let open = rows.filter { $0.id == mode || reachable($0, key: key) }
+        guard let from = open.firstIndex(where: { $0.id == hovered }) ?? open.firstIndex(where: { $0.id == mode }) else { return }
+        hovered = open[min(max(from + by, 0), open.count - 1)].id
+    }
+
+    /// Return: the row pointed at; the one in use closes the card, as a
+    /// menu closes on the item already ticked.
+    private func enter(key: String?) {
+        let m = rows.first { $0.id == hovered } ?? ModeChip.info(mode)
+        if m.id == mode {
+            dismiss()
+        } else if can(m, key: key) {
+            choose(m, key: key)
+        }
+    }
+
+    private func row(_ m: ModeChip.Mode, number: Int, key: String?) -> some View {
+        let here = m.id == mode
+        let pointed = hovered == m.id
+        let tint = ClaudeLook.mode(m.id, dark: scheme == .dark)
+        return Button {
+            choose(m, key: key)
+        } label: {
+            HStack(spacing: size * 0.6) {
+                Text(m.mark)
+                    .font(.system(size: size * 0.8))
+                    .foregroundStyle(tint)
+                    .frame(width: size * 1.3)
+                Text(m.name)
+                    .font(.system(size: size * 0.95, weight: here ? .medium : .regular))
+                    .foregroundStyle(m.danger ? AnyShapeStyle(tint) : AnyShapeStyle(.primary))
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                if asked == m.id {
+                    ProgressView()
+                        .controlSize(.small)
+                } else if here {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: size * 0.8, weight: .semibold))
+                        .foregroundStyle(tint)
+                } else if restarts(m, key: key) {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: size * 0.75, weight: .medium))
+                        .foregroundStyle(.tertiary)
+                }
+                RowKey(number: number, lit: pointed && !here, size: size)
+            }
+        }
+        .buttonStyle(ModeRowStyle(marked: here, pointed: pointed, tint: tint, mark: mark, size: size))
+        .disabled(!can(m, key: key) && !here)
+        // Out of reach; not merely while a switch is under way.
+        .opacity(here || reachable(m, key: key) ? 1 : 0.4)
+        // Cleared only when the pointer leaves the rows, so the line under
+        // them doesn't flick back between two rows.
+        .onHover { if $0 { hovered = m.id } }
+        .help(help(m, key: key))
+        .accessibilityLabel(m.name)
+        .accessibilityHint(about(m, key: key))
+        .accessibilityAddTraits(here ? .isSelected : [])
+    }
+
+    private func choose(_ m: ModeChip.Mode, key: String?) {
+        guard can(m, key: key) else { return }
+        asked = m.id
+        Task {
+            if m.id == ModeChip.bypass.id, !bypassByKey(key) {
+                // Claude starts again in it: what comes next shows in the conversation.
+                do {
+                    try await feed.restartInBypass()
+                    dismiss()
+                } catch {
+                    asked = nil
+                }
+                return
+            }
+            if let key {
+                try? await feed.setMode(m.id, key: key)
+            } else {
+                try? await feed.send("/plan")
+            }
+            // Not there: what went wrong shows in the card.
+            if mode != m.id {
+                try? await Task.sleep(for: .seconds(2))
+                if asked == m.id, mode != m.id { asked = nil }
+            }
+        }
+    }
+
+    /// No key switches the mode: why, and a key of its own for it.
+    private var keySetup: some View {
+        let job = feed.shiftTabJob.map { job -> String in
+            if job.isEmpty { return "Your keybindings turn Shift-Tab off" }
+            if job.hasPrefix("command:") { return "Shift-Tab runs /\(job.dropFirst(8))" }
+            return "Shift-Tab does \(job)"
+        } ?? "No key switches Claude's mode"
+        let add = feed.modeKeyToAdd.map(Self.keyLabel)
+        return HStack(alignment: .center, spacing: 10) {
+            Text(job)
+                .font(.system(size: size * 0.8))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if let add, let raw = feed.modeKeyToAdd {
+                Button("Add \(add)") { Task { await feed.addModeKey() } }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(feed.acting)
+                    .help("No key switches Claude's mode: this adds \"\(raw)\": \"chat:cycleMode\" to Claude Code's keybindings.json. Shift-Tab keeps its job.")
+            }
+        }
+        .padding(.horizontal, size * 0.8)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: size * 0.8, style: .continuous))
+    }
+
+    /// A row of the card, drawn as `PickListRow` draws the menu cards'
+    /// rows: the mode in use washed in its color, under the sliding mark;
+    /// the one pointed at (pointer or ↑ ↓) a faint fill. A button, so a
+    /// click from anywhere takes it.
+    private struct ModeRowStyle: ButtonStyle {
+        let marked: Bool
+        let pointed: Bool
+        let tint: Color
+        let mark: Namespace.ID
+        let size: Double
+
+        func makeBody(configuration: Configuration) -> some View {
+            Row(configuration: configuration, marked: marked, pointed: pointed, tint: tint, mark: mark, size: size)
+        }
+
+        private struct Row: View {
+            let configuration: Configuration
+            let marked: Bool
+            let pointed: Bool
+            let tint: Color
+            let mark: Namespace.ID
+            let size: Double
+            @Environment(\.isEnabled) private var enabled
+
+            var body: some View {
+                let shape = RoundedRectangle(cornerRadius: size * 0.7, style: .continuous)
+                configuration.label
+                    .padding(.horizontal, size * 0.6)
+                    .padding(.vertical, size * 0.45)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background {
+                        if marked {
+                            shape.fill(tint.opacity(0.14))
+                                .overlay { shape.strokeBorder(tint.opacity(0.3), lineWidth: 0.5) }
+                                .matchedGeometryEffect(id: "mode", in: mark)
+                        } else if enabled, pointed || configuration.isPressed {
+                            shape.fill(Color.primary.opacity(configuration.isPressed ? 0.08 : 0.045))
+                        }
+                    }
+                    .contentShape(shape)
+            }
+        }
+    }
+
+    /// A row's digit as a small key, quiet beside the mode's name; a little
+    /// brighter on the row pointed at, which the key or Return would take.
+    private struct RowKey: View {
+        let number: Int
+        let lit: Bool
+        let size: Double
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+            Text("\(number)")
+                .font(.system(size: size * 0.64, weight: .medium, design: .rounded).monospacedDigit())
+                .foregroundStyle(Color.primary.opacity(lit ? 0.6 : 0.38))
+                .frame(width: size * 1.2, height: size * 1.2)
+                .background(Color.primary.opacity(lit ? 0.07 : 0.035), in: shape)
+                .overlay { shape.strokeBorder(Color.primary.opacity(lit ? 0.2 : 0.13), lineWidth: 0.5) }
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// `ctrl+x m` → `⌃X M`.
+    static func keyLabel(_ key: String) -> String {
+        key.split(separator: " ").map { stroke in
+            var parts = stroke.split(separator: "+").map(String.init)
+            let last = parts.removeLast()
+            let mods = parts.map { m in
+                switch m {
+                case "ctrl", "control": "⌃"
+                case "shift": "⇧"
+                case "meta", "alt", "option": "⌥"
+                case "cmd", "command": "⌘"
+                default: m
+                }
+            }
+            let name = switch last {
+            case "tab": "⇥"
+            case "enter", "return": "↩"
+            case "escape", "esc": "esc"
+            default: last.uppercased()
+            }
+            return mods.joined() + name
+        }
+        .joined(separator: " ")
     }
 }
 
@@ -738,11 +1119,11 @@ private struct ProgressRing: View {
     }
 }
 
-/// What runs in the background, as Claude Code's `/tasks` lists it: in the
-/// accent color, with a dot that pings while they run, so it shows at a
-/// glance. A click lists each sub-agent and command.
+/// What runs in the background, as Claude Code's `/tasks` lists it. Its
+/// mark says what runs: the agent's own while sub-agents do (they are more
+/// of it: Claude's spark, in its orange), a terminal for commands alone.
+/// A click lists each sub-agent and command.
 private struct BackgroundChip: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let feed: TranscriptFeed
     let tasks: [BackgroundJob]
     let idle: Bool
@@ -754,21 +1135,20 @@ private struct BackgroundChip: View {
         Button {
             shown.toggle()
         } label: {
-            HStack(spacing: 6) {
-                LiveDot(diameter: size * 0.48, pings: !reduceMotion)
+            HStack(spacing: 5) {
+                mark
                 Text("\(tasks.count) in background")
                     .fontWeight(.medium)
                     .lineLimit(1)
                 Image(systemName: shown ? "chevron.down" : "chevron.up")
                     .font(.system(size: size * 0.6, weight: .bold))
-                    .opacity(0.75)
+                    .foregroundStyle(.secondary)
             }
-            .foregroundStyle(.tint)
-            .padding(.leading, 8)
-            .padding(.trailing, 7)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 7)
             .padding(.vertical, 3)
-            .background(Color.accentColor.opacity(hovering || shown ? 0.22 : 0.13), in: .capsule)
-            .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.25), lineWidth: 0.5))
+            .background(Color.primary.opacity(hovering || shown ? 0.1 : 0.06), in: .capsule)
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5))
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
@@ -781,111 +1161,27 @@ private struct BackgroundChip: View {
             BackgroundList(feed: feed, tasks: tasks, idle: idle, size: size) { shown = false }
         }
     }
-}
 
-/// A dot in the accent color, with a ring that grows out of it and fades,
-/// over and over. Core Animation runs it, out of the app: a SwiftUI
-/// animation in the field would make SwiftUI go over the whole
-/// conversation on each frame (see `WorkingRow`).
-private struct LiveDot: View {
-    let diameter: Double
-    let pings: Bool
-
-    var body: some View {
-        RenderStandIn {
-            LiveDotLayer(pings: pings)
-        } standIn: {
-            Circle().fill(.tint)
+    /// Sub-agents among them: the agent's own mark, as the sidebar shows
+    /// it. Commands alone: a terminal, as their rows in the chat have.
+    @ViewBuilder private var mark: some View {
+        if tasks.contains(where: { $0.kind == .agent }) {
+            ProgramIcon(key: programKey, size: size * 0.92)
+        } else {
+            Image(systemName: "terminal")
+                .font(.system(size: size * 0.78, weight: .medium))
+                .foregroundStyle(.secondary)
         }
-        .frame(width: diameter, height: diameter)
-    }
-}
-
-private struct LiveDotLayer: NSViewRepresentable {
-    let pings: Bool
-
-    func makeNSView(context: Context) -> LiveDotView {
-        LiveDotView()
     }
 
-    func updateNSView(_ view: LiveDotView, context: Context) {
-        view.show(color: Color.accentColor.resolve(in: context.environment).cgColor, pings: pings)
-    }
-}
-
-final class LiveDotView: NSView {
-    private let ring = CALayer()
-    private let dot = CALayer()
-    private var pings = true
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.masksToBounds = false
-        ring.opacity = 0
-        layer?.addSublayer(ring)
-        layer?.addSublayer(dot)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    func show(color: CGColor, pings: Bool) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        dot.backgroundColor = color
-        ring.backgroundColor = color
-        CATransaction.commit()
-        self.pings = pings
-        ping()
-    }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        needsLayout = true
-    }
-
-    override func layout() {
-        super.layout()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for circle in [ring, dot] {
-            circle.frame = bounds
-            circle.cornerRadius = min(bounds.width, bounds.height) / 2
+    private var programKey: String {
+        switch feed.agent {
+        case .claude: "claude"
+        case .codex: "codex"
+        case .opencode: "opencode"
+        case .gemini: "gemini"
         }
-        CATransaction.commit()
     }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        ping()
-    }
-
-    private func ping() {
-        guard pings else {
-            ring.removeAnimation(forKey: "ping")
-            return
-        }
-        guard window != nil, ring.animation(forKey: "ping") == nil else { return }
-        let grow = CABasicAnimation(keyPath: "transform.scale")
-        grow.fromValue = 1
-        grow.toValue = 2.6
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0.55
-        fade.toValue = 0
-        let both = CAAnimationGroup()
-        both.animations = [grow, fade]
-        both.duration = 1.4
-        // A pause between pings.
-        let cycle = CAAnimationGroup()
-        cycle.animations = [both]
-        cycle.duration = 2.2
-        cycle.repeatCount = .infinity
-        both.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        ring.add(cycle, forKey: "ping")
-    }
-
-    /// Nothing here to click: clicks go to the chip.
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 /// The chip's popover: each sub-agent and command, how long it has run, a

@@ -50,6 +50,11 @@ enum PickerRow: Hashable, Sendable {
 enum ClaudeEffort {
     static let levels = ["low", "medium", "high", "xhigh", "max"]
 
+    /// `xhigh` → `xHigh`, `medium` → `Medium`: as Claude's model picker names them.
+    static func title(_ level: String) -> String {
+        level.lowercased() == "xhigh" ? "xHigh" : level.prefix(1).uppercased() + level.dropFirst()
+    }
+
     /// `Medium`, `xHigh` → its place in `levels`.
     static func index(_ name: String?) -> Int? {
         guard let name else { return nil }

@@ -1253,7 +1253,8 @@ struct CardHeader: View {
     var subtitle: String?
     /// The subtitle isn't known yet: blank, in the place it will take.
     var subtitlePending = false
-    let symbol: String
+    /// Nil: the title alone, without a badge.
+    let symbol: String?
     let tint: Color
     let size: Double
     /// What the terminal button does, said on it.
@@ -1264,7 +1265,9 @@ struct CardHeader: View {
         // `Read file      1 of 2`: Claude Code's count of the prompts waiting, apart.
         let count = title.firstMatch(of: /^(.*?) {2,}(\d+ of \d+)$/)
         HStack(alignment: .center, spacing: 10) {
-            CardBadge(symbol: symbol, tint: tint == .secondary ? .gray : tint, size: size)
+            if let symbol {
+                CardBadge(symbol: symbol, tint: tint == .secondary ? .gray : tint, size: size)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text(count.map { String($0.1) } ?? title)
                     .font(.system(size: size, weight: .semibold))

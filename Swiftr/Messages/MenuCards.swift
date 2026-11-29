@@ -331,9 +331,11 @@ struct SkeletonRows: View {
     }
 }
 
-/// Effort levels as the steps of a stair, low to high, lit up to the
-/// level: a click or a drag across them picks one. `compact`: in a
-/// model's row of the picker, without the names.
+/// Effort levels as the steps of a stair, low to high, lit in Claude's
+/// orange up to the level (warmer toward it), the level itself solid. A
+/// click or a drag across them picks one; under the pointer, the steps a
+/// click would light show faintly. `compact`: in a model's row of the
+/// picker, without the names.
 struct EffortStairs: View {
     let levels: [String]
     /// Nil while not known: the menu is opening.
@@ -344,22 +346,8 @@ struct EffortStairs: View {
     @Environment(\.isEnabled) private var enabled
     @State private var width = 0.0
     @State private var hover: Int?
-    @State private var pressed = false
 
     private var count: Int { max(levels.count, 1) }
-
-    /// Each level's own color, from a calm yellow to a hot magenta.
-    static func tint(_ i: Int, of count: Int) -> Color {
-        let stops: [(Double, Double, Double)] = [
-            (0.98, 0.80, 0.24), (0.99, 0.62, 0.18), (0.98, 0.45, 0.20), (0.93, 0.29, 0.29), (0.85, 0.27, 0.62),
-        ]
-        let part = count > 1 ? min(max(Double(i) / Double(count - 1), 0), 1) : 0.5
-        let at = part * Double(stops.count - 1)
-        let lo = Int(at.rounded(.down)), hi = min(lo + 1, stops.count - 1)
-        let f = at - Double(lo)
-        let a = stops[lo], b = stops[hi]
-        return Color(red: a.0 + (b.0 - a.0) * f, green: a.1 + (b.1 - a.1) * f, blue: a.2 + (b.2 - a.2) * f)
-    }
 
     var body: some View {
         VStack(spacing: size * 0.55) {
@@ -372,9 +360,9 @@ struct EffortStairs: View {
             if !compact {
                 HStack(spacing: size * 0.38) {
                     ForEach(0 ..< count, id: \.self) { i in
-                        Text(levels.indices.contains(i) ? levels[i] : "")
-                            .font(.system(size: size * 0.82, weight: i == level ? .semibold : .regular))
-                            .foregroundStyle(i == level ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                        Text(levels.indices.contains(i) ? ClaudeEffort.title(levels[i]) : "")
+                            .font(.system(size: size * 0.82, weight: i == level ? .medium : .regular))
+                            .foregroundStyle(i == level ? AnyShapeStyle(.claudeOrange) : AnyShapeStyle(.secondary))
                             .lineLimit(1)
                             .frame(maxWidth: .infinity)
                     }
@@ -385,11 +373,7 @@ struct EffortStairs: View {
         .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
         .gesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    if !pressed { pressed = true }
-                    choose(at: value.location.x)
-                }
-                .onEnded { _ in pressed = false }
+                .onChanged { value in choose(at: value.location.x) }
         )
         .onContinuousHover { phase in
             let now: Int? = if case .active(let at) = phase { index(at: at.x) } else { nil }
@@ -397,11 +381,10 @@ struct EffortStairs: View {
         }
         .animation(.snappy(duration: 0.24), value: level)
         .animation(.easeOut(duration: 0.12), value: hover)
-        .animation(.easeOut(duration: 0.12), value: pressed)
         .opacity(enabled ? 1 : 0.55)
         .accessibilityElement()
         .accessibilityLabel("Effort")
-        .accessibilityValue(level.flatMap { levels.indices.contains($0) ? levels[$0] : nil } ?? "")
+        .accessibilityValue(level.flatMap { levels.indices.contains($0) ? ClaudeEffort.title(levels[$0]) : nil } ?? "")
         .accessibilityAdjustableAction { direction in
             guard let level else { return }
             switch direction {
@@ -432,24 +415,25 @@ struct EffortStairs: View {
     }
 
     private func step(_ i: Int) -> some View {
-        let lit = level.map { i <= $0 } ?? false
-        let current = i == level
-        let tint = Self.tint(i, of: count)
         let radius = compact ? size * 0.1 : size * 0.32
-        let fill: AnyShapeStyle = if lit {
-            AnyShapeStyle(tint.opacity(current ? 1 : 0.8).gradient)
-        } else if hover == i, enabled {
-            // Its color, faintly: what a click there would light.
-            AnyShapeStyle(tint.opacity(0.3))
-        } else {
-            AnyShapeStyle(Color.primary.opacity(compact ? 0.16 : 0.1))
-        }
         return RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .fill(fill)
+            .fill(fill(i))
             .frame(width: compact ? size * 0.3 : nil, height: height(i))
             .frame(maxWidth: compact ? nil : .infinity)
-            .shadow(color: current && !compact ? tint.opacity(0.55) : .clear, radius: size * 0.6)
-            .scaleEffect(current && pressed && !compact ? 1.05 : 1, anchor: .bottom)
+    }
+
+    private func fill(_ i: Int) -> Color {
+        let unlit = Color.primary.opacity(compact ? 0.16 : 0.08)
+        guard let level else { return unlit }
+        let pointed = enabled ? hover : nil
+        if i == level { return ClaudeLook.orange }
+        if i < level {
+            let lit = 0.45 + 0.35 * Double(i + 1) / Double(level + 1)
+            return ClaudeLook.orange.opacity(pointed == i ? lit + 0.15 : lit)
+        }
+        // What a click there would light, faintly.
+        if let pointed, i <= pointed { return ClaudeLook.orange.opacity(i == pointed ? 0.3 : 0.18) }
+        return unlit
     }
 }
 
@@ -488,42 +472,25 @@ struct EffortCard: View {
     let size: Double
     let focusedPane: Bool
     let openTerminal: () -> Void
+    @Environment(\.cardInPopover) private var inPopover
 
     var body: some View {
         let driver = feed.menus
         let levels = menu?.levels ?? ClaudeEffort.levels
         let level = menu.map(driver.effortShown)
         // Claude's words under its scale are for the level it shows.
-        let behind = menu != nil && level != menu?.current
+        let caption = menu.flatMap { level == $0.current ? $0.caption.joined(separator: " ") : nil }
         CardFrame(tint: .gray) {
-            CardHeader(title: menu?.title ?? "Effort", symbol: Self.gauge(level ?? 1, of: levels.count),
-                       tint: level.map { EffortStairs.tint($0, of: levels.count) } ?? .orange, size: size,
+            CardHeader(title: menu?.title ?? "Effort", symbol: nil, tint: .gray, size: size,
                        terminalLabel: "Show in Terminal", openTerminal: openTerminal)
-            VStack(spacing: size * 0.7) {
-                HStack {
-                    Label(menu?.lowEnd ?? "Faster", systemImage: "hare")
-                    Spacer(minLength: 8)
-                    HStack(spacing: 4) {
-                        Text(menu?.highEnd ?? "Smarter")
-                        Image(systemName: "brain")
-                    }
-                }
-                .font(.system(size: size * 0.76))
-                .foregroundStyle(.tertiary)
-                EffortStairs(levels: levels, level: level, size: size) { driver.setEffort($0) }
-                    .disabled(menu == nil)
-                Text(menu.map { $0.caption.joined(separator: " ") } ?? "Opening Claude's effort menu…")
-                    .font(.system(size: size * 0.82))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(minHeight: size * 1.25)
-                    .opacity(behind ? 0.3 : 1)
-                    .animation(.easeOut(duration: 0.15), value: behind)
-            }
-            .frame(maxWidth: size * 32)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, size * 0.15)
+            EffortStairs(levels: levels, level: level, size: size) { driver.setEffort($0) }
+                // Dim while Claude's menu opens.
+                .disabled(menu == nil)
+                .help(caption.flatMap { $0.isEmpty ? nil : $0 } ?? "← → or a click")
+                .frame(maxWidth: size * 32)
+                .frame(maxWidth: .infinity)
+                .padding(.top, size * 0.3)
+                .padding(.bottom, size * 0.15)
             if let menu {
                 if let on = driver.ultracodeShown(menu) {
                     Divider().opacity(0.5)
@@ -543,70 +510,50 @@ struct EffortCard: View {
     }
 
     private func ultracode(_ on: Bool, note: String?) -> some View {
-        HStack(spacing: size * 0.75) {
-            Image(systemName: "sparkles")
-                .font(.system(size: size * 1.0, weight: .medium))
-                .foregroundStyle(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                .symbolEffect(.bounce, value: on)
-                .frame(width: size * 1.6)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Ultracode")
-                    .font(.system(size: size * 0.92, weight: .medium))
-                Text((note ?? "dynamic workflows on every task").capitalizedFirst)
-                    .font(.system(size: size * 0.8))
-                    .foregroundStyle(.secondary)
-            }
+        HStack(spacing: size * 0.6) {
+            Text("Ultracode")
+                .font(.system(size: size * 0.92))
             Spacer(minLength: 8)
             KeyChip(key: "⇥", size: size)
             Toggle("Ultracode", isOn: Binding(get: { on }, set: { _ in feed.menus.toggleUltracode() }))
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
-                .help("Tab on Claude's screen")
+                .tint(ClaudeLook.orange)
         }
+        .help("\((note ?? "dynamic workflows on every task").capitalizedFirst) · Tab on Claude's screen")
     }
 
     private var footer: some View {
-        let hints: [(keys: [String], label: String)] = [(["←", "→"], "Adjust")] + (menu?.ultracode != nil ? [(["⇥"], "Ultracode")] : [])
-        return HStack(spacing: size * 0.6) {
-            MenuHints(hints: hints, size: size)
-                .layoutPriority(-1)
+        HStack(spacing: size * 0.6) {
             Spacer(minLength: 0)
-            Button { Task { await feed.menus.choose("esc") } } label: {
-                KeyedLabel(title: "Cancel", key: "esc", size: size)
+            // In a popover, a click outside it or Esc does this.
+            if !inPopover {
+                Button { Task { await feed.menus.choose("esc") } } label: {
+                    KeyedLabel(title: "Cancel", key: "esc", size: size)
+                }
+                .buttonStyle(.bordered)
+                .help("Esc on Claude's screen: the effort stays as it was")
             }
-            .buttonStyle(.glass)
-            .help("Esc on Claude's screen: the effort stays as it was")
             if menu?.takesSession != false {
                 Button { Task { await feed.menus.choose("s") } } label: {
                     KeyedLabel(title: "This Session", key: "S", size: size)
                 }
-                .buttonStyle(.glass)
+                .buttonStyle(.bordered)
                 .disabled(menu == nil)
                 .help("s on Claude's screen: new sessions keep your default")
             }
             Button { Task { await feed.menus.choose("enter") } } label: {
                 KeyedLabel(title: "Set as Default", key: "↩", size: size, onAccent: true)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.borderedProminent)
             .disabled(menu == nil)
             .help("Enter on Claude's screen: new sessions start with it too")
         }
         .font(.system(size: size * 0.88))
+        .padding(.top, size * 0.3)
     }
 
-    /// A gauge for level `i` of `count`.
-    static func gauge(_ i: Int, of count: Int) -> String {
-        guard count > 1 else { return "gauge.with.dots.needle.50percent" }
-        let part = Double(i) / Double(count - 1)
-        return switch part {
-        case ..<0.17: "gauge.with.dots.needle.0percent"
-        case ..<0.42: "gauge.with.dots.needle.33percent"
-        case ..<0.59: "gauge.with.dots.needle.50percent"
-        case ..<0.84: "gauge.with.dots.needle.67percent"
-        default: "gauge.with.dots.needle.100percent"
-        }
-    }
 }
 
 private extension String {

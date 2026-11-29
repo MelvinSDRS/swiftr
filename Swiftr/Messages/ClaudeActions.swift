@@ -96,24 +96,75 @@ extension TranscriptFeed {
     /// A turn under way stops first, words in its input go first: so ⌃C
     /// goes again, a moment apart, until the program has left the terminal.
     func quit() async throws {
+        try await acting { try await pressQuit() }
+    }
+
+    /// `quit`'s keys, inside an action already under way.
+    private func pressQuit() async throws {
+        guard let pid = record?.foreground?.pid, record?.runsChatAgent == true else { return }
+        let here = record?.machine == nil
+        // On this Mac the process itself tells sooner than the core: a
+        // ⌃C sent after it ended would reach the shell.
+        @MainActor func gone() -> Bool {
+            if record?.foreground?.pid != pid || record?.runsChatAgent != true { return true }
+            return here && kill(pid_t(pid), 0) != 0 && errno == ESRCH
+        }
+        for _ in 0 ..< 6 {
+            try await press(["ctrl+c"])
+            let next = Date().addingTimeInterval(0.4)
+            while Date() < next {
+                try await Task.sleep(for: .milliseconds(25))
+                if gone() { return }
+            }
+        }
+        throw fail("\(agentName) didn't quit at ⌃C. Its terminal shows why.")
+    }
+
+    /// Bypass Permissions for a Claude started without its flag, the only
+    /// way in: Claude quits (⌃C, as `quit`) and starts again on the same
+    /// conversation with `--dangerously-skip-permissions`, keeping its
+    /// model and effort; one with nothing sent yet starts afresh. The
+    /// shell back in front takes the command, as when Swiftr resumes agents.
+    func restartInBypass() async throws {
         try await acting {
-            guard let pid = record?.foreground?.pid, record?.runsChatAgent == true else { return }
-            let here = record?.machine == nil
-            // On this Mac the process itself tells sooner than the core: a
-            // ⌃C sent after it ended would reach the shell.
-            @MainActor func gone() -> Bool {
-                if record?.foreground?.pid != pid || record?.runsChatAgent != true { return true }
-                return here && kill(pid_t(pid), 0) != 0 && errno == ESRCH
+            guard let pid = record?.foreground?.pid, record?.runsChatAgent == true else {
+                throw fail("Claude is no longer running in this terminal.")
             }
-            for _ in 0 ..< 6 {
-                try await press(["ctrl+c"])
-                let next = Date().addingTimeInterval(0.4)
-                while Date() < next {
-                    try await Task.sleep(for: .milliseconds(25))
-                    if gone() { return }
-                }
+            let startingSession = session
+            let command: String
+            if nothingSent {
+                command = "claude"
+            } else if let id = session?.id ?? ResumableAgent.claude.resumedSession(record?.foreground?.argv ?? []),
+                      let resume = await ClaudeWatch.resumeCommand(agent: .claude, session: id, machine: record?.machine)
+            {
+                command = resume
+            } else {
+                throw fail("Swiftr can't tell which conversation to resume. Start Claude with \(ClaudeModes.bypassFlag) in the terminal.")
             }
-            throw fail("\(agentName) didn't quit at ⌃C. Its terminal shows why.")
+            guard let box = await boxText(try await readScreen()) else {
+                throw fail("Claude's input box isn't showing: close what's on its screen first.")
+            }
+            guard box.isEmpty else {
+                throw fail("Claude's input box holds a draft. Send or move it to the Messages field before restarting.")
+            }
+            guard record?.foreground?.pid == pid, record?.runsChatAgent == true,
+                  session == startingSession, let state = status?.state,
+                  state != "working", state != "blocked", runningInBackground.isEmpty else {
+                throw fail("Claude's session or activity changed. Try again once it's idle.")
+            }
+            try await pressQuit()
+            // The shell back in front, its prompt drawn.
+            let end = Date().addingTimeInterval(5)
+            while !ResumableRun.shells.contains(record?.foreground?.name ?? "") {
+                guard Date() < end else { throw fail("Claude quit, but its shell didn't come back. Start Claude with \(ClaudeModes.bypassFlag) in the terminal.") }
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            let shell = record?.foreground
+            try await Task.sleep(for: .milliseconds(500))
+            guard record?.foreground == shell else {
+                throw fail("The terminal changed before Claude could restart.")
+            }
+            _ = try await core().call("terminal.send", ["terminal": .string(address), "text": .string(ClaudeModes.bypassing(command))], timeout: .seconds(90))
         }
     }
 
@@ -1884,7 +1935,8 @@ extension TranscriptFeed {
                 guard !seen.contains(now) else { throw fail("This mode isn't one \(agentName) offers in this session.") }
                 seen.insert(now)
                 let yolo = isGemini && (mode == "bypassPermissions" || now == "bypassPermissions")
-                try await press([yolo ? "ctrl+y" : key])
+                // A chord (`ctrl+x m`) goes key by key.
+                try await press(yolo ? ["ctrl+y"] : key.split(separator: " ").map(String.init))
                 // Wait for the mode line to change.
                 let end = Date().addingTimeInterval(2)
                 while Date() < end {
@@ -1980,13 +2032,7 @@ nonisolated enum ClaudeKeys {
     /// `keybindings.json` binds to `chat:cycleMode`, else Shift-Tab unless
     /// the file gives it another job.
     static func cycleMode(bindings json: JSON?) -> String? {
-        var chat: [String: JSON] = [:]
-        for block in json?["bindings"]?.array ?? [] where block["context"]?.string == "Chat" {
-            for (key, action) in block["bindings"]?.object ?? [:] { chat[key] = action }
-        }
-        if let bound = chat.first(where: { $0.value.string == "chat:cycleMode" })?.key { return bound }
-        // Shift-Tab given another job, or none.
-        return chat["shift+tab"] == nil ? "shift+tab" : nil
+        ClaudeKeybindings.cycleMode(json)
     }
 
     /// From this Mac's `~/.claude/keybindings.json`.

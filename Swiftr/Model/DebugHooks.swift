@@ -1076,8 +1076,14 @@ enum DebugHooks {
             // key:left, key:ctrl+a, key:s: a real key event to the main window's
             // first responder (a card's keys, its search), the window not made key.
             // key:cmd+backspace, key:alt+delete (⌦): a terminal's line keys.
-            guard let window = mainWindow else { break }
-            let key = (parts.count > 1 ? parts[1] : "").lowercased()
+            // key:popover:down: to the popover shown instead (a chip's card).
+            var key = (parts.count > 1 ? parts[1] : "").lowercased()
+            let toPopover = key.hasPrefix("popover:")
+            if toPopover { key.removeFirst("popover:".count) }
+            guard let window = toPopover
+                ? NSApp.windows.first(where: { $0.isVisible && String(describing: type(of: $0)).contains("Popover") })
+                : mainWindow
+            else { break }
             var flags: NSEvent.ModifierFlags = []
             var rest = Substring(key)
             for (name, flag) in [("ctrl+", NSEvent.ModifierFlags.control), ("alt+", .option), ("shift+", .shift), ("cmd+", .command)] where rest.hasPrefix(name) {

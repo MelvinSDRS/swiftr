@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import HerdrKit
 
@@ -34,6 +35,28 @@ import Testing
         #expect(CoreRelease.latestURL(environment: ["HERDR_RELEASES_URL": "http://127.0.0.1:8123/"]).absoluteString == "http://127.0.0.1:8123/core/latest.json")
     }
 
+    @Test func aStalledNetworkGetsASecondTry() async throws {
+        let environment = ["HERDR_RELEASES_URL": "http://stall.test"]
+        ReleaseServer.answers = [.failure(URLError(.timedOut)), .success(#"{"version":"0.1.21"}"#)]
+        #expect(try await CoreRelease.latest(environment: environment, session: ReleaseServer.session) == CoreRelease(version: "0.1.21"))
+        #expect(ReleaseServer.answers.isEmpty)
+
+        // Two stalls in a row: the look fails, as it did before.
+        ReleaseServer.answers = [.failure(URLError(.timedOut)), .failure(URLError(.networkConnectionLost)), .success(#"{"version":"0.1.21"}"#)]
+        await #expect(throws: URLError.self) { try await CoreRelease.latest(environment: environment, session: ReleaseServer.session) }
+        #expect(ReleaseServer.answers.count == 1)
+
+        // No network at all: no second try.
+        ReleaseServer.answers = [.failure(URLError(.notConnectedToInternet)), .success(#"{"version":"0.1.21"}"#)]
+        await #expect(throws: URLError.self) { try await CoreRelease.latest(environment: environment, session: ReleaseServer.session) }
+        #expect(ReleaseServer.answers.count == 1)
+
+        // An answer that names no release: no second try either.
+        ReleaseServer.answers = [.success("{}"), .success(#"{"version":"0.1.21"}"#)]
+        await #expect(throws: CoreError.self) { try await CoreRelease.latest(environment: environment, session: ReleaseServer.session) }
+        #expect(ReleaseServer.answers.count == 1)
+    }
+
     @Test func whatUpdatesReport() {
         // What hc 0.1.20 printed for its update to 0.1.21.
         let real = CoreUpdateOutcome(output: #"{"now":"hc 0.1.21","path":"/h/.local/share/herdr-core/active/Herdr Core.app/Contents/MacOS/herdr-core","pid":74032,"release":"0.1.21","restarted":true,"was":"hc 0.1.20"}"#, status: 0)
@@ -57,5 +80,36 @@ import Testing
         let crashed = CoreUpdateOutcome(output: "something broke\n\n", status: 2)
         #expect(crashed.error?.message == "something broke")
         #expect(CoreUpdateOutcome(output: "", status: 2).error?.message == "hc stopped with status 2.")
+    }
+}
+
+/// A release server that gives its answers in order, one per request.
+private final class ReleaseServer: URLProtocol {
+    nonisolated(unsafe) static var answers: [Result<String, URLError>] = []
+
+    static var session: URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ReleaseServer.self]
+        return URLSession(configuration: configuration)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard !Self.answers.isEmpty, let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+            return
+        }
+        switch Self.answers.removeFirst() {
+        case .failure(let error):
+            client?.urlProtocol(self, didFailWithError: error)
+        case .success(let text):
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(text.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
     }
 }

@@ -40,12 +40,27 @@ public struct CoreRelease: Sendable, Equatable {
         URL(string: server(environment: environment) + "/core/install.sh") ?? URL(string: "https://releases.herdr.dev/core/install.sh")!
     }
 
+    /// Seconds one try waits for the release server. With the second try a
+    /// look lasts a minute at most, as the models' look does.
+    static let patience: TimeInterval = 30
+
     /// The latest release, asked of the release server now.
     public static func latest(environment: [String: String]) async throws -> CoreRelease {
+        try await latest(environment: environment, session: .shared)
+    }
+
+    static func latest(environment: [String: String], session: URLSession) async throws -> CoreRelease {
         let url = latestURL(environment: environment)
         let server = url.host() ?? url.absoluteString
-        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: patience)
+        let data: Data, response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch let error as URLError where error.code == .timedOut || error.code == .networkConnectionLost {
+            // A network that stalls (Wi-Fi coming back) gets a second try:
+            // nothing is wrong that the person could fix.
+            (data, response) = try await session.data(for: request)
+        }
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             throw CoreError(kind: "check", message: "\(server) answered \(http.statusCode).")
         }

@@ -19,8 +19,7 @@ public struct TranscriptItem: Identifiable, Sendable, Equatable {
     public var kind: Kind
     /// When it was written, in seconds since 1970; nil when the line said nothing.
     public var time: Double?
-    /// A prompt's pictures, as files; fewer than its `images` when some
-    /// couldn't be kept.
+    /// Pictures attached to a prompt or delivered with a reply.
     public var pictures: [TranscriptImage]
 
     public init(id: String, kind: Kind, time: Double? = nil, pictures: [TranscriptImage] = []) {
@@ -33,6 +32,8 @@ public struct TranscriptItem: Identifiable, Sendable, Equatable {
 
 /// A tool Claude called, and what came back once it has.
 public struct ToolCall: Sendable, Equatable {
+    static let sendUserFile = "SendUserFile"
+
     public let id: String
     public let name: String
     public let input: JSON
@@ -714,6 +715,18 @@ public struct Transcript: Sendable {
             case "tool_result":
                 guard let id = block["tool_use_id"] as? String else { continue }
                 var result = toolResult(block)
+                if !result.isError, let structured,
+                   structured["display"] == nil || structured["display"] as? String == "render",
+                   let attachments = structured["attachments"] as? [[String: Any]] {
+                    let pictures = attachments.compactMap { attachment -> TranscriptImage? in
+                        guard attachment["isImage"] as? Bool == true,
+                              attachment["pathValidated"] as? Bool == true,
+                              let path = attachment["path"] as? String, path.hasPrefix("/") else { return nil }
+                        return TranscriptImage(url: URL(filePath: path))
+                    }
+                    result.pictures += pictures
+                    result.images += pictures.count
+                }
                 if let r = structured, r["agentId"] != nil || r["totalToolUseCount"] != nil {
                     func n(_ key: String) -> Int? { (r[key] as? NSNumber)?.intValue }
                     result.agent = AgentRun(id: r["agentId"] as? String, type: r["agentType"] as? String, model: r["resolvedModel"] as? String,
@@ -1351,7 +1364,8 @@ public struct TurnFold: Sendable, Equatable, Identifiable {
         var seen = Set<URL>()
         var found: [TranscriptImage] = []
         func add(_ item: TranscriptItem) {
-            guard case .tool(let call) = item.kind, let result = call.result else { return }
+            guard case .tool(let call) = item.kind, call.name != ToolCall.sendUserFile,
+                  let result = call.result else { return }
             for picture in result.pictures where seen.insert(picture.url).inserted {
                 found.append(picture)
             }
@@ -1402,7 +1416,7 @@ extension TranscriptRow {
         return false
     }
 
-    private var notice: Notice? {
+    fileprivate var notice: Notice? {
         if case .item(let item) = self, case .notice(let notice) = item.kind { return notice }
         return nil
     }
@@ -1508,9 +1522,21 @@ extension Transcript {
     public var rows: [TranscriptRow] {
         var rows: [TranscriptRow] = []
         var run: [TranscriptItem] = []
+        var delivered: [TranscriptImage] = []
         func close() {
             if let first = run.first { rows.append(.activity(id: "run:" + first.id, items: run)) }
             run = []
+        }
+        // The answer can land before the initial prompt has been loaded.
+        // Attach the gallery here so it also survives a turn cut by the view's page.
+        func finishDelivery() {
+            guard !delivered.isEmpty else { return }
+            defer { delivered.removeAll() }
+            guard let index = rows.lastIndex(where: { $0.notice == nil }),
+                  case .item(var answer) = rows[index], case .text = answer.kind else { return }
+            var seen = Set(answer.pictures.map(\.url))
+            answer.pictures += delivered.filter { seen.insert($0.url).inserted }
+            rows[index] = .item(answer)
         }
         let lastPrompt = items.lastIndex { if case .prompt = $0.kind { true } else { false } } ?? -1
         for (i, item) in items.enumerated() {
@@ -1525,15 +1551,25 @@ extension Transcript {
             case .tool(let call) where Self.standsAlone(call.name):
                 // A question or a plan reads as part of the conversation.
                 close()
+                finishDelivery()
                 rows.append(.item(item))
+            case .tool(let call) where call.name == ToolCall.sendUserFile:
+                if let result = call.result, !result.isError { delivered += result.pictures }
+                run.append(item)
             case .tool, .thinking:
                 run.append(item)
             default:
                 close()
-                rows.append(.item(item))
+                let row = TranscriptRow.item(item)
+                switch row.notice {
+                case .turnEnded, .interrupted: finishDelivery()
+                default: if row.startsWork { finishDelivery() }
+                }
+                rows.append(row)
             }
         }
         close()
+        finishDelivery()
         return rows
     }
 }

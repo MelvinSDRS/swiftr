@@ -53,6 +53,42 @@ private func assistant(_ id: String, _ blocks: [[String: Any]], extra: [String: 
         #expect(t.items[2].kind == .text("Done"))
     }
 
+    @Test func deliveredImagesAppearOnTheFinalReplyEvenWhenThePromptHasNotLoaded() throws {
+        // A partial transcript can start in the middle of Claude's turn.
+        var t = Transcript()
+        t.append([
+            assistant("send", [["type": "tool_use", "id": "delivery", "name": "SendUserFile",
+                                "input": ["files": ["/tmp/first.jpg", "/tmp/second.jpg", "/tmp/notes.txt"]]]]),
+            user("result", [["type": "tool_result", "tool_use_id": "delivery", "content": "3 files delivered to user."]],
+                 extra: ["toolUseResult": ["display": "render", "attachments": [
+                     ["path": "/tmp/first.jpg", "isImage": true, "pathValidated": true],
+                     ["path": "/tmp/second.jpg", "isImage": true, "pathValidated": true],
+                     ["path": "/tmp/first.jpg", "isImage": true, "pathValidated": true],
+                     ["path": "/tmp/notes.txt", "isImage": false, "pathValidated": true],
+                     ["path": "/tmp/unvalidated.jpg", "isImage": true, "pathValidated": false],
+                 ]]]),
+            assistant("progress", [["type": "text", "text": "Checking one more thing."]]),
+            assistant("reply", [["type": "text", "text": "Here are the captures."]]),
+            line(["type": "system", "uuid": "end", "subtype": "turn_duration", "durationMs": 4200]),
+            user("next", "Thanks."),
+            assistant("other", [["type": "text", "text": "You're welcome."]]),
+        ])
+        let replies = t.rows.compactMap { row -> TranscriptItem? in
+            guard case .item(let item) = row, case .text = item.kind else { return nil }
+            return item
+        }
+        #expect(replies.map { $0.pictures.map(\.url.lastPathComponent) } == [[], ["first.jpg", "second.jpg"], []])
+
+        t.prepend([user("prompt", "Show the captures.")])
+        let turns = TranscriptRow.pieces(t.rows, openEnd: false).compactMap { piece -> TurnFold? in
+            if case .turn(let turn) = piece { return turn }
+            return nil
+        }
+        let turn = try #require(turns.first)
+        #expect(turn.answer == .item(replies[1]))
+        #expect(turn.pictures.isEmpty)
+    }
+
     /// A message that follows an earlier line than the last: Claude went
     /// back there (/rewind), and what came after it goes.
     @Test func rewindDropsTheBranchLeft() {

@@ -1,7 +1,25 @@
+import AppKit
 import HerdrKit
 import ImageIO
 import QuickLook
+import QuickLookUI
 import SwiftUI
+
+enum PicturePreview {
+    /// Quick Look wraps when a plain arrow would move past the first or last item.
+    static func wouldWrap(_ event: NSEvent) -> Bool {
+        guard let panel = event.window as? QLPreviewPanel else { return false }
+        switch event.specialKey {
+        case .leftArrow:
+            return panel.currentPreviewItemIndex == 0
+        case .rightArrow:
+            guard let count = panel.dataSource?.numberOfPreviewItems(in: panel), count > 0 else { return false }
+            return panel.currentPreviewItemIndex == count - 1
+        default:
+            return false
+        }
+    }
+}
 
 /// The person's pictures over their message, as the Codex app shows them:
 /// small squares in a row on their side. A click opens one in Quick Look.
@@ -30,6 +48,33 @@ struct ResultPictures: View {
             PictureThumb(picture: picture, width: size * 31, height: size * 15, crop: false, corner: size * 0.62)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Images the agent sent to the person, shown at the foot of its reply.
+struct DeliveredPictures: View {
+    let pictures: [TranscriptImage]
+    let size: Double
+    @State private var shown: URL?
+
+    var body: some View {
+        let gap = size * 0.75
+        let height = size * 13
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: size * 16), spacing: gap)], alignment: .leading, spacing: gap) {
+            ForEach(pictures, id: \.url) { picture in
+                GeometryReader { cell in
+                    Button { shown = picture.url } label: {
+                        PictureThumb(picture: picture, width: cell.size.width, height: height, crop: false, corner: size * 0.62)
+                    }
+                    .buttonStyle(.plain)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityLabel(picture.url.lastPathComponent)
+                    .help(picture.url.lastPathComponent)
+                }
+                .frame(height: height)
+            }
+        }
+        .quickLookPreview($shown, in: pictures.map(\.url))
     }
 }
 
@@ -137,7 +182,7 @@ struct PictureThumb: View {
     /// The square, or the picture's own shape within the box once known.
     private var frame: CGSize {
         guard !crop, let image, image.width > 0, image.height > 0 else {
-            return crop ? CGSize(width: width, height: height) : CGSize(width: height * 4 / 3, height: height)
+            return CGSize(width: crop ? width : min(width, height * 4 / 3), height: height)
         }
         let aspect = Double(image.width) / Double(image.height)
         let h = min(height, width / aspect)

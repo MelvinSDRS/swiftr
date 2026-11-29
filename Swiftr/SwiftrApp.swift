@@ -92,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let model = self?.model else { return event }
             let flags = event.modifierFlags.intersection([.command, .shift, .control, .option])
+            if flags.isEmpty, PicturePreview.wouldWrap(event) { return nil }
             // ⌥⌘T starts the first favorite agent, whichever window is in
             // front: the File menu item that shows it hears of a change of
             // favorites only when the menu opens.

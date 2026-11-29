@@ -64,11 +64,11 @@ private struct ItemView: View {
                 RowTimeLabel(time: item.time, size: size)
             }
         case .text(let markdown):
-            if answer == .none {
+            if answer == .none && item.pictures.isEmpty {
                 MarkdownView(markdown, size: size, wideTables: true)
                     .modifier(CopyOnHover(text: markdown, id: item.id, size: size))
             } else {
-                AnswerView(text: markdown, id: item.id, time: item.time, last: answer == .last, size: size)
+                AnswerView(text: markdown, pictures: item.pictures, id: item.id, time: item.time, last: answer == .last, size: size)
             }
         case .thinking(let text):
             ThinkingView(text: text, size: size)
@@ -125,11 +125,12 @@ private struct RowTimeLabel: View {
     }
 }
 
-/// A turn's last answer: its words, then when it came, Copy and Read Aloud.
+/// A turn's last answer: its words and attachments, then when it came, Copy and Read Aloud.
 /// The conversation's last answer always shows its buttons; the others
 /// while the pointer is on them, or while they're read.
 private struct AnswerView: View {
     let text: String
+    let pictures: [TranscriptImage]
     /// Its transcript item's, which Read Aloud knows it by.
     let id: String
     let time: Double?
@@ -147,6 +148,10 @@ private struct AnswerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: size * 0.5) {
             MarkdownView(text, size: size, wideTables: true)
+            if !pictures.isEmpty {
+                DeliveredPictures(pictures: pictures, size: size)
+                    .padding(.vertical, size * 0.75)
+            }
             HStack(spacing: size * 0.4) {
                 RowTimeLabel(time: time, size: size)
                 HoverActions(text: text, readID: id, size: size, plain: true)

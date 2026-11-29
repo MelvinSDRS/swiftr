@@ -9,6 +9,10 @@
 </p>
 
 <p align="center">
+  <a href="https://swiftr.dev">swiftr.dev</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/MelvinSDRS/swiftr/releases/latest"><img src="docs/images/download.svg" width="280" height="56" alt="Download for macOS"></a>
 </p>
 

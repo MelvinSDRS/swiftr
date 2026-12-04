@@ -131,6 +131,10 @@ extension TranscriptFeed {
                 throw fail("Claude is no longer running in this terminal.")
             }
             let startingSession = session
+            // A daemon job keeps the flags it started with: this Claude only shows it.
+            if session?.job != nil {
+                throw fail("This Claude shows a background session, which keeps the permission mode it started with: Swiftr can't restart it in Bypass Permissions.")
+            }
             let command: String
             if nothingSent {
                 command = "claude"

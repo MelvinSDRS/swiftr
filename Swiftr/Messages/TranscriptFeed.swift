@@ -21,6 +21,8 @@ nonisolated struct ClaudeSession: Equatable, Sendable {
     /// Absolute on this Mac; from the home folder on another machine.
     let path: String
     var format: Transcript.Format = .claude
+    /// The daemon job a Claude only shows (`id` is the job's session).
+    var job: String? = nil
 }
 
 /// What the Messages view shows of a transcript.
@@ -507,7 +509,7 @@ final class TranscriptFeed {
         } else if m.isGemini {
             lookup = await Self.findGeminiSession(pid: fg.pid, cwd: fg.cwd, machine: m.machine, connection: model.connection)
         } else {
-            lookup = await Self.findSession(pid: fg.pid, machine: m.machine, connection: model.connection,
+            lookup = await Self.findSession(pid: fg.pid, argv: fg.argv, machine: m.machine, connection: model.connection,
                                             title: ClaudeTitle.clean(m.title))
             // Resumed on the conversation shown (it slept and woke): Claude
             // writes its session file only with its first prompt.
@@ -546,8 +548,8 @@ final class TranscriptFeed {
 
     /// Where a Claude keeps its session: `sessions/<pid>.json` under its
     /// configuration folder, then the transcript under `projects`. A Claude
-    /// showing a background session (`title`: its terminal's) reads that one.
-    nonisolated static func findSession(pid: Int, machine: String?, connection: CoreConnection?, title: String? = nil) async -> ClaudeSession? {
+    /// showing a daemon job (`title`: its terminal's) reads the job's.
+    nonisolated static func findSession(pid: Int, argv: [String] = [], machine: String?, connection: CoreConnection?, title: String? = nil) async -> ClaudeSession? {
         if let machine {
             guard let c = connection,
                   let r = try? await c.call("file.read", ["on": .string(machine), "path": .string("\(ClaudeWatch.remoteConfig)/sessions/\(pid).json")]),
@@ -567,11 +569,10 @@ final class TranscriptFeed {
             return ClaudeSession(id: info.id, pid: pid, machine: machine, path: path)
         }
         return await Task.detached(priority: .userInitiated) { () -> ClaudeSession? in
-            guard let (info, folder) = ClaudeWatch.localSessionAndFolder(pid: pid) else { return nil }
-            let id = ClaudeWatch.shownJobSession(of: info, folder: folder, title: title) ?? info.id
-            var url = folder.appending(path: "projects/\(ClaudeProject.folderName(for: info.cwd))/\(id).jsonl")
-            if !FileManager.default.fileExists(atPath: url.path), let found = ClaudeWatch.transcript(of: id) { url = found }
-            return ClaudeSession(id: id, pid: pid, machine: nil, path: url.path)
+            guard let shown = ClaudeWatch.shownSession(pid: pid, argv: argv, title: title) else { return nil }
+            var url = shown.folder.appending(path: "projects/\(ClaudeProject.folderName(for: shown.cwd))/\(shown.id).jsonl")
+            if !FileManager.default.fileExists(atPath: url.path), let found = ClaudeWatch.transcript(of: shown.id) { url = found }
+            return ClaudeSession(id: shown.id, pid: pid, machine: nil, path: url.path, job: shown.job)
         }.value
     }
 

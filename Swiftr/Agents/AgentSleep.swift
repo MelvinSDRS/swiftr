@@ -157,8 +157,11 @@ final class AgentSleep {
         dozing.insert(address)
         defer { dozing.remove(address) }
         let pid = fg.pid
-        // The session it runs now: `/clear` and `/resume` change it.
-        let info = await Task.detached(priority: .userInitiated) { ClaudeWatch.localSession(pid: pid) }.value
+        // The session it shows now: `/clear` and `/resume` change it; a
+        // daemon job it shows wakes with `claude attach`.
+        let argv = fg.argv
+        let title = ClaudeTitle.clean(m.title)
+        let info = await Task.detached(priority: .userInitiated) { ClaudeWatch.shownSession(pid: pid, argv: argv, title: title) }.value
         guard let session = info?.id ?? ResumableAgent.claude.resumedSession(fg.argv) else {
             if asked { model.problem = "This Claude has no conversation to come back to yet." }
             return false
@@ -193,7 +196,7 @@ final class AgentSleep {
         }
         asleep[address] = SleepingAgent(agent: .claude, session: session, pid: pid, created: m.createdMs,
                                         sleptAt: Int(Date().timeIntervalSince1970), flags: SleepingAgent.keptFlags(fg.argv),
-                                        lastActive: m.statusMs)
+                                        lastActive: m.statusMs, job: info?.job)
         sleptNow[address] = Date()
         save()
         // As closing its terminal would ask: it ends its session and leaves.

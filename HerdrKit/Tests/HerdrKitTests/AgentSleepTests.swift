@@ -37,6 +37,18 @@ import Testing
         #expect(other.wakeCommand() == nil)
     }
 
+    @Test func aDaemonJobWakesAttached() throws {
+        var shown = sleeper(flags: ["--permission-mode", "plan"])
+        shown.job = "8553d2b8"
+        // The job keeps its own model, effort and flags.
+        #expect(shown.wakeCommand(model: "claude-fable-5-2", effort: "max") == "claude attach 8553d2b8")
+        shown.job = "8553; ls"
+        #expect(shown.wakeCommand() == nil)
+        // A file kept before jobs were: none.
+        let old = #"{"agent":"claude","session":"\#(id)","pid":500,"sleptAt":1000,"flags":[]}"#
+        #expect(try JSONDecoder().decode(SleepingAgent.self, from: Data(old.utf8)).job == nil)
+    }
+
     @Test func tellsAsleepFromAwake() {
         // Still quitting: the same Claude in front.
         #expect(sleeper().check(agentInFront: true, foregroundPid: 500, created: 42) == .asleep)

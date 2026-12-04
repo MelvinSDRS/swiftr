@@ -18,9 +18,14 @@ public struct SleepingAgent: Codable, Sendable, Equatable {
     /// When it last worked or answered, in milliseconds since 1970: the time
     /// its row showed, which the core forgets when the agent quits.
     public var lastActive: Int64?
+    /// The daemon job the Claude showed (`session` is the job's): it wakes
+    /// with `claude attach`, the job keeping its own flags.
+    public var job: String?
 
-    public init(agent: ResumableAgent, session: String, pid: Int, created: Int64?, sleptAt: Int, flags: [String], lastActive: Int64? = nil) {
+    public init(agent: ResumableAgent, session: String, pid: Int, created: Int64?, sleptAt: Int, flags: [String], lastActive: Int64? = nil,
+                job: String? = nil) {
         self.lastActive = lastActive
+        self.job = job
         self.agent = agent
         self.session = session
         self.pid = pid
@@ -61,6 +66,7 @@ public struct SleepingAgent: Codable, Sendable, Equatable {
     /// The command that wakes it: the agent's resume command, with the
     /// session's model and effort for Claude, and the flags kept.
     public func wakeCommand(model: String? = nil, effort: String? = nil, defaultModel: String? = nil) -> String? {
+        if agent == .claude, let job { return ResumableAgent.claudeAttachCommand(job: job) }
         let base = agent == .claude
             ? ResumableAgent.claudeCommand(session: session, model: model, effort: effort, defaultModel: defaultModel)
             : agent.resumeCommand(session: session)

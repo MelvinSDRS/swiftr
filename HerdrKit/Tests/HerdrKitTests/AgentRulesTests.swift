@@ -108,6 +108,8 @@ import Testing
         let text = #"{"t9":{"agent":"codex","session":"f12b","pid":56524,"shell":49718,"created":1793306182371}}"#
         let runs = try JSONDecoder().decode([String: ResumableRun].self, from: Data(text.utf8))
         #expect(runs["t9"] == ResumableRun(agent: .codex, session: "f12b", pid: 56524, shell: 49718, created: 1_793_306_182_371))
+        let shown = ResumableRun(agent: .claude, session: "s1", pid: 200, shell: 100, created: 1000, job: "8553d2b8")
+        #expect(try JSONDecoder().decode(ResumableRun.self, from: JSONEncoder().encode(shown)) == shown)
     }
 }
 
@@ -149,6 +151,18 @@ import Testing
         #expect(ResumableAgent.gemini.resumedSession(["gemini", "--resume=3"]) == nil)
     }
 
+    @Test func daemonJobsAreOpenedAgain() {
+        #expect(ResumableAgent.claudeAttachCommand(job: "8553d2b8") == "claude attach 8553d2b8")
+        #expect(ResumableAgent.claudeAttachCommand(job: "$(id)") == nil)
+        #expect(ResumableAgent.attachedJob(["claude", "attach", "8553d2b8"]) == "8553d2b8")
+        #expect(ResumableAgent.attachedJob(["/Users/me/.local/bin/claude", "attach", "8553d2b8"]) == "8553d2b8")
+        #expect(ResumableAgent.attachedJob(["claude", "attach"]) == nil)
+        #expect(ResumableAgent.attachedJob(["claude", "--resume", "8553d2b8"]) == nil)
+        #expect(ResumableAgent.attachedJob(["claude", "fix the attach bug", "x"]) == nil)
+        // Attached, it resumes nothing of its own.
+        #expect(ResumableAgent.claude.resumedSession(["claude", "attach", "8553d2b8"]) == nil)
+    }
+
     @Test func geminiSessionIDFromTheChatsFirstLine() {
         let line = #"{"sessionId":"ce45542d-bca9-4f45-a640-d717a4454570","projectHash":"x","startTime":"2026-10-03T05:06:00Z","kind":"main"}"#
         #expect(GeminiFiles.sessionID(start: line) == "ce45542d-bca9-4f45-a640-d717a4454570")
@@ -182,6 +196,9 @@ import Testing
         #expect(try JSONDecoder().decode([ClosedTab].self, from: Data(old.utf8))[0].agent == .claude)
         let codex = ClosedTab(machine: nil, space: nil, spaceName: "", tab: "", cwd: "/x", session: "s2", agent: .codex, closedAt: 2)
         #expect(try JSONDecoder().decode(ClosedTab.self, from: JSONEncoder().encode(codex)) == codex)
+        let shown = ClosedTab(machine: nil, space: nil, spaceName: "", tab: "", cwd: "/x", session: "s3", agent: .claude, job: "8553d2b8", closedAt: 3)
+        #expect(try JSONDecoder().decode(ClosedTab.self, from: JSONEncoder().encode(shown)) == shown)
+        #expect(try JSONDecoder().decode([ClosedTab].self, from: Data(old.utf8))[0].job == nil)
     }
 
     @Test func picksTheTerminalWithASession() {

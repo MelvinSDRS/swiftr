@@ -331,7 +331,7 @@ extension AppModel {
                 return
             }
             guard let session = record.session, let agent = record.agent, let c = connection,
-                  let command = await ClaudeWatch.resumeCommand(agent: agent, session: session, machine: record.machine)
+                  let command = await ClaudeWatch.resumeCommand(agent: agent, session: session, job: record.job, machine: record.machine)
             else { return }
             do {
                 _ = try await c.call("terminal.send", ["terminal": .string(address), "text": .string(command)], timeout: .seconds(90))

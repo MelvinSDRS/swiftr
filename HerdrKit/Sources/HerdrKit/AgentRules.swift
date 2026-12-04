@@ -79,6 +79,20 @@ public enum ResumableAgent: String, Codable, Sendable, CaseIterable {
         }
     }
 
+    /// `claude attach <job>`: shows a job of Claude's daemon again (a /fork
+    /// opened with /resume). `--resume` on a job still running would start
+    /// a copy of it.
+    public static func claudeAttachCommand(job: String) -> String? {
+        isSafe(job) ? "claude attach \(job)" : nil
+    }
+
+    /// The daemon job `claude attach <job>` opens, from its arguments.
+    public static func attachedJob(_ argv: [String]) -> String? {
+        guard argv.count >= 3, (argv[0] as NSString).lastPathComponent == "claude", argv[1] == "attach",
+              isSafe(argv[2]) else { return nil }
+        return argv[2]
+    }
+
     /// `claude --resume <session>`, keeping the session's model when it isn't
     /// the default model's family, and its effort.
     public static func claudeCommand(session: String, model: String?, effort: String?, defaultModel: String?) -> String? {
@@ -154,13 +168,17 @@ public struct ResumableRun: Codable, Sendable, Equatable {
     public var shell: Int
     /// The terminal's `created_ms`: another value means another terminal.
     public var created: Int64?
+    /// The daemon job the Claude showed (`session` is the job's): it comes
+    /// back with `claude attach`.
+    public var job: String?
 
-    public init(agent: ResumableAgent, session: String, pid: Int, shell: Int, created: Int64?) {
+    public init(agent: ResumableAgent, session: String, pid: Int, shell: Int, created: Int64?, job: String? = nil) {
         self.agent = agent
         self.session = session
         self.pid = pid
         self.shell = shell
         self.created = created
+        self.job = job
     }
 
     /// Shells, by process name or program.
@@ -201,16 +219,19 @@ public struct ClosedTab: Codable, Sendable, Equatable {
     public var session: String?
     /// Whose session it is.
     public var agent: ResumableAgent?
+    /// The daemon job the Claude showed, as `ResumableRun.job`.
+    public var job: String?
     /// Seconds since 1970.
     public var closedAt: Int
 
     enum CodingKeys: String, CodingKey {
-        case machine, space, tab, cwd, session, agent
+        case machine, space, tab, cwd, session, agent, job
         case spaceName = "space_name"
         case closedAt = "closed_at"
     }
 
-    public init(machine: String?, space: String?, spaceName: String, tab: String, cwd: String?, session: String?, agent: ResumableAgent? = nil, closedAt: Int) {
+    public init(machine: String?, space: String?, spaceName: String, tab: String, cwd: String?, session: String?, agent: ResumableAgent? = nil,
+                job: String? = nil, closedAt: Int) {
         self.machine = machine
         self.space = space
         self.spaceName = spaceName
@@ -218,6 +239,7 @@ public struct ClosedTab: Codable, Sendable, Equatable {
         self.cwd = cwd
         self.session = session
         self.agent = agent
+        self.job = job
         self.closedAt = closedAt
     }
 
@@ -231,6 +253,7 @@ public struct ClosedTab: Codable, Sendable, Equatable {
         try c.encode(cwd, forKey: .cwd)
         try c.encode(session, forKey: .session)
         try c.encode(agent, forKey: .agent)
+        try c.encodeIfPresent(job, forKey: .job)
         try c.encode(closedAt, forKey: .closedAt)
     }
 
@@ -245,6 +268,7 @@ public struct ClosedTab: Codable, Sendable, Equatable {
         // A session kept before Swiftr resumed other agents is Claude's.
         let named = try c.decodeIfPresent(String.self, forKey: .agent).flatMap(ResumableAgent.init(rawValue:))
         agent = named ?? (session == nil ? nil : .claude)
+        job = try c.decodeIfPresent(String.self, forKey: .job)
         closedAt = try c.decodeIfPresent(Int.self, forKey: .closedAt) ?? 0
     }
 

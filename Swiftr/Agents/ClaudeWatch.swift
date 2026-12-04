@@ -148,12 +148,13 @@ final class ClaudeWatch {
             lookingUp.insert(m.address)
             let address = m.address
             let machine = m.machine
+            let title = ClaudeTitle.clean(m.title)
             Task {
-                let result = await Self.lookUp(agent, pid: fg.pid, argv: fg.argv, cwd: fg.cwd, machine: machine, connection: c)
+                let result = await Self.lookUp(agent, pid: fg.pid, argv: fg.argv, cwd: fg.cwd, machine: machine, title: title, connection: c)
                 lookingUp.remove(address)
                 if agent == .claude { seedTitle(result.title, of: address) }
                 if let id = result.id ?? agent.resumedSession(fg.argv) {
-                    found(AgentSession(agent: agent, id: id), in: address, pid: fg.pid)
+                    found(AgentSession(agent: agent, id: id, job: result.job), in: address, pid: fg.pid)
                 }
             }
         }
@@ -164,34 +165,35 @@ final class ClaudeWatch {
         ChatAgent(record: m).flatMap { ResumableAgent(rawValue: $0.rawValue) }
     }
 
-    /// The session an agent runs, from its own files, and Claude's title.
-    nonisolated static func lookUp(_ agent: ResumableAgent, pid: Int, argv: [String], cwd: String, machine: String?,
-                                   connection c: CoreConnection) async -> (id: String?, title: String?) {
+    /// The session an agent runs, from its own files, and Claude's title;
+    /// `job`: the daemon job a Claude only shows (`title`: its terminal's).
+    nonisolated static func lookUp(_ agent: ResumableAgent, pid: Int, argv: [String], cwd: String, machine: String?, title: String? = nil,
+                                   connection c: CoreConnection) async -> (id: String?, title: String?, job: String?) {
         switch agent {
         case .claude:
             if let machine {
                 let r = try? await c.call("file.read", ["on": .string(machine), "path": .string("\(remoteConfig)/sessions/\(pid).json")])
                 let info = r?["text"]?.string.flatMap(SessionFile.init(json:))
-                return (info?.id, info?.name)
+                return (info?.id, info?.name, nil)
             }
-            let info = await Task.detached(priority: .utility) { localSession(pid: pid) }.value
-            return (info?.id, info?.name)
+            let shown = await Task.detached(priority: .utility) { shownSession(pid: pid, argv: argv, title: title) }.value
+            return (shown?.id, shown?.name, shown?.job)
         case .codex:
-            return (await TranscriptFeed.findCodexSession(pid: pid, cwd: cwd, machine: machine, connection: c)?.id, nil)
+            return (await TranscriptFeed.findCodexSession(pid: pid, cwd: cwd, machine: machine, connection: c)?.id, nil, nil)
         case .opencode:
             if let machine {
-                return (await TranscriptFeed.findRemoteOpenCodeSession(pid: pid, argv: argv, cwd: cwd, machine: machine, connection: c).session?.id, nil)
+                return (await TranscriptFeed.findRemoteOpenCodeSession(pid: pid, argv: argv, cwd: cwd, machine: machine, connection: c).session?.id, nil, nil)
             }
-            return (await TranscriptFeed.findOpenCodeSession(pid: pid, argv: argv, cwd: cwd)?.id, nil)
+            return (await TranscriptFeed.findOpenCodeSession(pid: pid, argv: argv, cwd: cwd)?.id, nil, nil)
         case .gemini:
             // The chat file's name holds a short id; `--resume` wants the whole one, inside.
-            guard let chat = await TranscriptFeed.findGeminiSession(pid: pid, cwd: cwd, machine: machine, connection: c) else { return (nil, nil) }
+            guard let chat = await TranscriptFeed.findGeminiSession(pid: pid, cwd: cwd, machine: machine, connection: c) else { return (nil, nil, nil) }
             if let machine {
                 let r = try? await c.call("file.read", ["on": .string(machine), "path": .string(chat.path), "offset": 1, "limit": 1])
-                return (r?["text"]?.string.flatMap(GeminiFiles.sessionID(start:)), nil)
+                return (r?["text"]?.string.flatMap(GeminiFiles.sessionID(start:)), nil, nil)
             }
             let path = chat.path
-            return (await Task.detached(priority: .utility) { GeminiFiles.sessionID(of: URL(filePath: path)) }.value, nil)
+            return (await Task.detached(priority: .utility) { GeminiFiles.sessionID(of: URL(filePath: path)) }.value, nil, nil)
         }
     }
 
@@ -199,10 +201,10 @@ final class ClaudeWatch {
         sessions[address] = session
         guard let m = model.store.model(address), m.foreground?.pid == pid else { return }
         loadRunsIfNeeded()
-        if let run = runs[address], run.agent == session.agent, run.session == session.id, run.pid == pid { return }
+        if let run = runs[address], run.agent == session.agent, run.session == session.id, run.job == session.job, run.pid == pid { return }
         let shell = m.machine == nil ? Self.parentShell(of: pid) ?? m.pid : m.pid
         guard let shell else { return }
-        runs[address] = ResumableRun(agent: session.agent, session: session.id, pid: pid, shell: shell, created: m.createdMs)
+        runs[address] = ResumableRun(agent: session.agent, session: session.id, pid: pid, shell: shell, created: m.createdMs, job: session.job)
         saveRuns()
     }
 
@@ -256,15 +258,17 @@ final class ClaudeWatch {
             // Another copy of Swiftr may have done it already.
             guard let r = try? await c.call("terminal.get", ["terminal": .string(address)]),
                   ResumableRun.shells.contains(r["foreground"]?["name"]?.string ?? ""),
-                  let command = await Self.resumeCommand(agent: run.agent, session: run.session, machine: machine)
+                  let command = await Self.resumeCommand(agent: run.agent, session: run.session, job: run.job, machine: machine)
             else { return }
             _ = try? await c.call("terminal.send", ["terminal": .string(address), "text": .string(command)], timeout: .seconds(90))
         }
     }
 
     /// The command that resumes an agent's session; Claude's keeps the
-    /// session's model and effort when known (this Mac only).
-    nonisolated static func resumeCommand(agent: ResumableAgent, session: String, machine: String?) async -> String? {
+    /// session's model and effort when known (this Mac only). A daemon job
+    /// a Claude showed is opened again, never resumed (a copy).
+    nonisolated static func resumeCommand(agent: ResumableAgent, session: String, job: String? = nil, machine: String?) async -> String? {
+        if agent == .claude, machine == nil, let job { return ResumableAgent.claudeAttachCommand(job: job) }
         guard agent == .claude, machine == nil else { return agent.resumeCommand(session: session) }
         return await Task.detached(priority: .userInitiated) {
             let found = lastModelAndEffort(session: session)
@@ -310,7 +314,7 @@ final class ClaudeWatch {
         let folder = folders[m.address] ?? (m.cwd.isEmpty ? nil : m.cwd)
         let session = sessions[m.address]
         return ClosedTab(machine: m.machine, space: m.labels["herdr.space"].map { qualify($0, on: machine) },
-                         spaceName: spaceName, tab: tabName, cwd: folder, session: session?.id, agent: session?.agent,
+                         spaceName: spaceName, tab: tabName, cwd: folder, session: session?.id, agent: session?.agent, job: session?.job,
                          closedAt: Int(date.timeIntervalSince1970))
     }
 
@@ -423,32 +427,64 @@ final class ClaudeWatch {
         }
     }
 
-    /// The session a Claude that parked its own shows: a job of Claude's
-    /// daemon writes it, under its own id. Of the daemon's live jobs, the one
-    /// in this folder named as the terminal's title (the pane follows the
-    /// person's switches); else the job its own session went on in.
-    nonisolated static func shownJobSession(of info: SessionFile, folder: URL, title: String?) -> String? {
-        guard let parked = info.parkedJob else { return nil }
-        func state(_ short: String) -> [String: Any]? {
-            guard short.allSatisfy({ $0.isHexDigit }),
-                  let data = try? Data(contentsOf: folder.appending(path: "jobs/\(short)/state.json"))
-            else { return nil }
-            return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    /// The conversation a Claude on this Mac shows.
+    nonisolated struct ShownSession: Sendable, Equatable {
+        let id: String
+        /// The daemon job that runs it, when this Claude only shows one.
+        let job: String?
+        let name: String?
+        /// Where it started: its transcript is under this folder's name.
+        let cwd: String
+        /// The configuration folder that keeps it.
+        let folder: URL
+    }
+
+    /// The conversation a Claude on this Mac shows: its own session, or a job
+    /// of Claude's daemon, which writes under its own id. A Claude shows a
+    /// job after `/resume` on one (it parks its own session:
+    /// `parkedJobId`), or started as `claude attach <job>` (no session file
+    /// of its own). The person can switch jobs inside it: of the daemon's
+    /// live jobs, the one in that folder named as the terminal's title,
+    /// else the job it parked in or attached to.
+    nonisolated static func shownSession(pid: Int, argv: [String], title: String?) -> ShownSession? {
+        if let (info, folder) = localSessionAndFolder(pid: pid) {
+            let own = ShownSession(id: info.id, job: nil, name: info.name, cwd: info.cwd, folder: folder)
+            guard let parked = info.parkedJob else { return own }
+            return shownJob(parked, cwd: info.cwd, folder: folder, title: title) ?? own
         }
+        guard let attached = ResumableAgent.attachedJob(argv) else { return nil }
+        for folder in configFolders {
+            guard let state = jobState(attached, in: folder), let cwd = state["cwd"] as? String else { continue }
+            return shownJob(attached, cwd: cwd, folder: folder, title: title)
+        }
+        return nil
+    }
+
+    private nonisolated static func shownJob(_ fallback: String, cwd: String, folder: URL, title: String?) -> ShownSession? {
+        var job = fallback
         if let title,
            let data = try? Data(contentsOf: folder.appending(path: "daemon/roster.json")),
            let roster = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let workers = roster["workers"] as? [String: Any]
         {
-            let named = workers.keys.compactMap { short -> String? in
-                guard let s = state(short), s["cwd"] as? String == info.cwd,
-                      let name = s["name"] as? String, ClaudeTitle.clean(name) == title
-                else { return nil }
-                return s["sessionId"] as? String
+            let named = workers.keys.filter { short in
+                guard let s = jobState(short, in: folder), s["cwd"] as? String == cwd,
+                      let name = s["name"] as? String
+                else { return false }
+                return ClaudeTitle.clean(name) == title
             }
-            if named.count == 1 { return named[0] }
+            if named.count == 1 { job = named[0] }
         }
-        return state(parked)?["sessionId"] as? String
+        guard let state = jobState(job, in: folder), let id = state["sessionId"] as? String else { return nil }
+        return ShownSession(id: id, job: job, name: state["name"] as? String, cwd: state["cwd"] as? String ?? cwd, folder: folder)
+    }
+
+    /// `jobs/<short>/state.json`: a daemon job's name, session and folder.
+    private nonisolated static func jobState(_ short: String, in folder: URL) -> [String: Any]? {
+        guard !short.isEmpty, short.allSatisfy(\.isHexDigit),
+              let data = try? Data(contentsOf: folder.appending(path: "jobs/\(short)/state.json"))
+        else { return nil }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
     /// The session a local Claude runs.
@@ -541,4 +577,6 @@ struct TerminalPlace {
 struct AgentSession: Equatable {
     let agent: ResumableAgent
     let id: String
+    /// The daemon job a Claude only shows (`id` is the job's session).
+    var job: String? = nil
 }

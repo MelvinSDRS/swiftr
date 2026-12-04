@@ -408,6 +408,9 @@ final class ClaudeWatch {
         let name: String?
         /// Where the session started: its transcript is under this folder's name.
         let cwd: String
+        /// The daemon job this Claude handed its session to when it opened a
+        /// background one (/resume on a /fork's job): it only shows a job now.
+        let parkedJob: String?
 
         init?(json text: String) {
             guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
@@ -416,7 +419,36 @@ final class ClaudeWatch {
             self.id = id
             name = (object["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             cwd = object["cwd"] as? String ?? ""
+            parkedJob = (object["parkedJobId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         }
+    }
+
+    /// The session a Claude that parked its own shows: a job of Claude's
+    /// daemon writes it, under its own id. Of the daemon's live jobs, the one
+    /// in this folder named as the terminal's title (the pane follows the
+    /// person's switches); else the job its own session went on in.
+    nonisolated static func shownJobSession(of info: SessionFile, folder: URL, title: String?) -> String? {
+        guard let parked = info.parkedJob else { return nil }
+        func state(_ short: String) -> [String: Any]? {
+            guard short.allSatisfy({ $0.isHexDigit }),
+                  let data = try? Data(contentsOf: folder.appending(path: "jobs/\(short)/state.json"))
+            else { return nil }
+            return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        }
+        if let title,
+           let data = try? Data(contentsOf: folder.appending(path: "daemon/roster.json")),
+           let roster = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let workers = roster["workers"] as? [String: Any]
+        {
+            let named = workers.keys.compactMap { short -> String? in
+                guard let s = state(short), s["cwd"] as? String == info.cwd,
+                      let name = s["name"] as? String, ClaudeTitle.clean(name) == title
+                else { return nil }
+                return s["sessionId"] as? String
+            }
+            if named.count == 1 { return named[0] }
+        }
+        return state(parked)?["sessionId"] as? String
     }
 
     /// The session a local Claude runs.

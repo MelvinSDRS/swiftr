@@ -507,7 +507,8 @@ final class TranscriptFeed {
         } else if m.isGemini {
             lookup = await Self.findGeminiSession(pid: fg.pid, cwd: fg.cwd, machine: m.machine, connection: model.connection)
         } else {
-            lookup = await Self.findSession(pid: fg.pid, machine: m.machine, connection: model.connection)
+            lookup = await Self.findSession(pid: fg.pid, machine: m.machine, connection: model.connection,
+                                            title: ClaudeTitle.clean(m.title))
             // Resumed on the conversation shown (it slept and woke): Claude
             // writes its session file only with its first prompt.
             if lookup == nil, let s = session, s.format == .claude, s.machine == m.machine,
@@ -544,8 +545,9 @@ final class TranscriptFeed {
     }
 
     /// Where a Claude keeps its session: `sessions/<pid>.json` under its
-    /// configuration folder, then the transcript under `projects`.
-    nonisolated static func findSession(pid: Int, machine: String?, connection: CoreConnection?) async -> ClaudeSession? {
+    /// configuration folder, then the transcript under `projects`. A Claude
+    /// showing a background session (`title`: its terminal's) reads that one.
+    nonisolated static func findSession(pid: Int, machine: String?, connection: CoreConnection?, title: String? = nil) async -> ClaudeSession? {
         if let machine {
             guard let c = connection,
                   let r = try? await c.call("file.read", ["on": .string(machine), "path": .string("\(ClaudeWatch.remoteConfig)/sessions/\(pid).json")]),
@@ -566,9 +568,10 @@ final class TranscriptFeed {
         }
         return await Task.detached(priority: .userInitiated) { () -> ClaudeSession? in
             guard let (info, folder) = ClaudeWatch.localSessionAndFolder(pid: pid) else { return nil }
-            var url = folder.appending(path: "projects/\(ClaudeProject.folderName(for: info.cwd))/\(info.id).jsonl")
-            if !FileManager.default.fileExists(atPath: url.path), let found = ClaudeWatch.transcript(of: info.id) { url = found }
-            return ClaudeSession(id: info.id, pid: pid, machine: nil, path: url.path)
+            let id = ClaudeWatch.shownJobSession(of: info, folder: folder, title: title) ?? info.id
+            var url = folder.appending(path: "projects/\(ClaudeProject.folderName(for: info.cwd))/\(id).jsonl")
+            if !FileManager.default.fileExists(atPath: url.path), let found = ClaudeWatch.transcript(of: id) { url = found }
+            return ClaudeSession(id: id, pid: pid, machine: nil, path: url.path)
         }.value
     }
 

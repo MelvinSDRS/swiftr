@@ -89,6 +89,80 @@ private func assistant(_ id: String, _ blocks: [[String: Any]], extra: [String: 
         #expect(turn.pictures.isEmpty)
     }
 
+    @Test func advisoryStopHookReplyFollowsTheMainAnswer() {
+        let first = [
+            user("prompt", "Summarize the paywall changes."),
+            assistant("main", [["type": "text", "text": "The paywall is ready to verify."]]),
+        ]
+        let rest = [
+            line(["type": "system", "subtype": "stop_hook_summary", "uuid": "hook", "preventedContinuation": false,
+                  "hookAdditionalContext": ["Design warnings remain."]]),
+            assistant("thinking", [["type": "thinking", "thinking": "The warnings are separate."]]),
+            assistant("reply", [["type": "text", "text": "The design warnings remain open."]]),
+            line(["type": "system", "subtype": "turn_duration", "uuid": "end", "durationMs": 6000]),
+        ]
+        var t = Transcript.parse(first)
+        t.append(rest)
+        let pieces = TranscriptRow.pieces(t.rows, openEnd: false)
+        guard case .turn(let turn)? = pieces.last else { Issue.record("Missing finished turn"); return }
+        #expect(turn.answer.id == "main/0")
+        #expect(turn.rows.isEmpty)
+        #expect(turn.followUp.map(\.id) == ["run:thinking/0", "reply/0"])
+        #expect(turn.followUp.last?.contains("design warnings remain open") == true)
+        #expect(turn.milliseconds == 6000)
+
+        var paged = Transcript.parse(rest)
+        paged.prepend(first)
+        #expect(TranscriptRow.pieces(paged.rows, openEnd: false) == pieces)
+
+        let work = assistant("progress", [["type": "text", "text": "Checking the paywall."]])
+        let partial = Transcript.parse([work, first[1]] + rest)
+        #expect(TranscriptRow.pieces(partial.rows, openEnd: true) == [.row(partial.rows[0]), .turn(turn)])
+    }
+
+    @Test(arguments: [false, true]) func stopHookThatLeadsToMoreWorkKeepsTheNewAnswer(blocking: Bool) {
+        var t = Transcript.parse([
+            user("prompt", "Fix it"),
+            assistant("first", [["type": "text", "text": "The tests pass."]]),
+            line(["type": "system", "subtype": "stop_hook_summary", "uuid": "hook", "preventedContinuation": blocking,
+                  "hookAdditionalContext": ["Check the release build."]]),
+        ])
+        if !blocking {
+            t.append([assistant("tool", [["type": "tool_use", "id": "check", "name": "Bash", "input": ["command": "swift build -c release"]]])])
+        }
+        t.append([
+            assistant("new", [["type": "text", "text": "The release build passes too."]]),
+            line(["type": "system", "subtype": "turn_duration", "uuid": "end", "durationMs": 6000]),
+        ])
+        let pieces = TranscriptRow.pieces(t.rows, openEnd: false)
+        guard case .turn(let turn)? = pieces.last else { Issue.record("Missing finished turn"); return }
+        #expect(turn.answer.id == "new/0")
+        #expect(turn.followUp.isEmpty)
+    }
+
+    @Test(arguments: [false, true]) func stopHookInspectionsAfterCompactionRemainFollowUp(writes: Bool) {
+        let status = #"echo "worktree status" && git -C '/tmp/My App' status --short -- AppStore/pages; echo "exit $?"; git log -1 --format='%h %ad %s' --date=short -- AppStore/pages && stat -f '%Sm %N' AppStore/pages; pwd"#
+        let command = writes ? status + " && echo changed > AppStore/pages/index.html" : status
+        let t = Transcript.parse([
+            user("prompt", "Summarize the rewatch work."),
+            assistant("main", [["type": "text", "text": "The rewatch changes are ready to verify."]]),
+            line(["type": "system", "subtype": "stop_hook_summary", "uuid": "hook", "preventedContinuation": false,
+                  "hookAdditionalContext": ["Check unrelated design warnings."]]),
+            line(["type": "system", "subtype": "compact_boundary", "uuid": "compact"]),
+            user("summary", "Summary of earlier work", extra: ["isCompactSummary": true]),
+            assistant("inspect", [["type": "tool_use", "id": "check", "name": "Bash", "input": ["command": command]]]),
+            user("result", [["type": "tool_result", "tool_use_id": "check", "content": "No changes to the flagged pages."]]),
+            assistant("reply", [["type": "text", "text": "The design warnings are separate from rewatch."]]),
+            line(["type": "system", "subtype": "turn_duration", "uuid": "end", "durationMs": 6000]),
+        ])
+        guard case .turn(let turn)? = TranscriptRow.pieces(t.rows, openEnd: false).last else {
+            Issue.record("Missing finished turn")
+            return
+        }
+        #expect(turn.answer.id == (writes ? "reply/0" : "main/0"))
+        #expect(turn.followUp.map(\.id) == (writes ? [] : ["compact", "run:inspect/0", "reply/0"]))
+    }
+
     /// A message that follows an earlier line than the last: Claude went
     /// back there (/rewind), and what came after it goes.
     @Test func rewindDropsTheBranchLeft() {

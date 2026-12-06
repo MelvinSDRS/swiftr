@@ -240,6 +240,7 @@ private struct MessageList: View {
         let pieces = turns.pieces(shownRows, openEnd: open)
         let lastTurn = pieces.last { if case .turn = $0 { true } else { false } }?.id
         let found = finding && matches.indices.contains(matchIndex) ? matches[matchIndex] : nil
+        let reveal = [found, flashed, marked?.row].compactMap { $0 }
         return VStack(alignment: .leading, spacing: ChatStyle.gap(size)) {
             top
             ForEach(pieces) { piece in
@@ -247,7 +248,7 @@ private struct MessageList: View {
                 case .row(let row):
                     rowView(row, found: found)
                 case .turn(let turn):
-                    TurnView(turn: turn, size: size, folder: folder, reveal: turn.holds(found) || turn.holds(flashed) || turn.holds(marked?.row)) { row in
+                    TurnView(turn: turn, size: size, folder: folder, reveal: reveal) { row in
                         rowView(row, found: found)
                     } answer: { row in
                         rowView(row, found: found, answer: turn.id == lastTurn ? .last : .answer)
@@ -601,13 +602,15 @@ private struct TurnView<Step: View, Answer: View>: View {
     let turn: TurnFold
     let size: Double
     let folder: String
-    /// Find, or the background list, shows a row folded in it.
-    let reveal: Bool
+    /// Rows to open for Find, quotes, or the background list.
+    let reveal: [String]
     @ViewBuilder let step: (TranscriptRow) -> Step
     @ViewBuilder let answer: (TranscriptRow) -> Answer
     /// Opened or closed by a click; else as ⌃O says.
     @State private var opened: Bool?
-    private var open: Bool { reveal || (opened ?? showsDetails) }
+    @State private var followUpOpened: Bool?
+    private var open: Bool { (opened ?? showsDetails) || reveal.contains { turn.holds($0) } }
+    private var followUpOpen: Bool { (followUpOpened ?? showsDetails) || turn.followUp.contains { reveal.contains($0.id) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: ChatStyle.gap(size)) {
@@ -643,8 +646,17 @@ private struct TurnView<Step: View, Answer: View>: View {
                 ViewedPictures(pictures: pictures, size: size)
             }
             answer(turn.answer)
+            if !turn.followUp.isEmpty {
+                TurnHeader(text: "Stop hook follow-up", open: followUpOpen, size: size) { followUpOpened = !followUpOpen }
+                if followUpOpen {
+                    ForEach(turn.followUp) { step($0) }
+                }
+            }
         }
-        .onChange(of: showsDetails) { opened = nil }
+        .onChange(of: showsDetails) {
+            opened = nil
+            followUpOpened = nil
+        }
     }
 
     /// The edits folded in the turn that went in, in order.
@@ -824,7 +836,7 @@ struct RowsRender: View {
                 case .row(let row):
                     MessageRow(row: row, live: false, size: size, folder: folder)
                 case .turn(let turn):
-                    TurnView(turn: turn, size: size, folder: folder, reveal: false) { row in
+                    TurnView(turn: turn, size: size, folder: folder, reveal: []) { row in
                         MessageRow(row: row, live: false, size: size, folder: folder)
                     } answer: { row in
                         MessageRow(row: row, live: false, size: size, folder: folder, answer: turn.id == lastTurn ? .last : .answer)

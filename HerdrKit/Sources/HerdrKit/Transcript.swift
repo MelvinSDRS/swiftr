@@ -21,6 +21,7 @@ public struct TranscriptItem: Identifiable, Sendable, Equatable {
     public var time: Double?
     /// Pictures attached to a prompt or delivered with a reply.
     public var pictures: [TranscriptImage]
+    fileprivate var followedByAdvisoryStopHook = false
 
     public init(id: String, kind: Kind, time: Double? = nil, pictures: [TranscriptImage] = []) {
         self.id = id
@@ -44,6 +45,43 @@ public struct ToolCall: Sendable, Equatable {
         self.name = name
         self.input = input
         self.result = result
+    }
+
+    fileprivate var isInspection: Bool {
+        switch name {
+        case "Read", "Glob", "Grep": true
+        case "Bash": input["command"]?.string.map(Self.isShellInspection) == true
+        default: false
+        }
+    }
+
+    /// A small set of commands Claude uses to check whether hook findings
+    /// concern the current turn. Unrecognized shell syntax counts as work.
+    private static func isShellInspection(_ command: String) -> Bool {
+        let segments = command.split(separator: /&&|;|\n/)
+        return !segments.isEmpty && segments.allSatisfy { segment in
+            let matches = segment.matches(of: /(?:[\w.\/:%=+@~-]+|'[^'\r\n]*'|"(?:[^"$`\\\r\n]|\$\?)*")+/)
+            var end = segment.startIndex
+            for match in matches {
+                guard segment[end ..< match.range.lowerBound].allSatisfy(\.isWhitespace) else { return false }
+                end = match.range.upperBound
+            }
+            guard segment[end...].allSatisfy(\.isWhitespace) else { return false }
+            let words = matches.map(\.output)
+            switch words.first {
+            case "echo", "pwd", "stat": return true
+            case "git":
+                var args = words.dropFirst()
+                if args.first == "-C" { args = args.dropFirst(2) }
+                let flags = args.dropFirst().prefix { $0 != "--" }
+                switch args.first {
+                case "status": return flags.allSatisfy { $0 == "--short" || $0 == "--porcelain" }
+                case "log": return flags.allSatisfy { $0 == "-1" || $0.hasPrefix("--format=") || $0.hasPrefix("--date=") }
+                default: return false
+                }
+            default: return false
+            }
+        }
     }
 
     /// The input that says most about the call: a command, a file, a pattern...
@@ -263,6 +301,8 @@ public struct Transcript: Sendable {
     /// "Summarize from here" summaries: the line before the first message
     /// summarized, and where the summary's line came (items before it).
     private var summaries: [(tail: String, end: Int)] = []
+    /// Item counts at Stop hooks that supplied additional context without blocking.
+    private var advisoryStopHooks: Set<Int> = []
     /// A `/model` or `/effort` waiting for what it printed: it shows only
     /// when that isn't the change itself (an error, a warning).
     private var heldSetting: TranscriptItem?
@@ -328,6 +368,8 @@ public struct Transcript: Sendable {
         for (id, n) in older.after { merged.after[id] = olderAt[n] }
         for (id, n) in after { merged.after[id] = newerAt[n] }
         merged.summaries = older.summaries.map { ($0.tail, olderAt[$0.end]) } + summaries.map { ($0.tail, newerAt[$0.end]) }
+        merged.advisoryStopHooks = Set(older.advisoryStopHooks.map { olderAt[$0] })
+        merged.advisoryStopHooks.formUnion(advisoryStopHooks.map { newerAt[$0] })
         self = merged
     }
 
@@ -341,6 +383,7 @@ public struct Transcript: Sendable {
         }
         after = after.filter { $0.value <= cut }
         summaries = summaries.filter { $0.end <= cut }
+        advisoryStopHooks = advisoryStopHooks.filter { $0 <= cut }
     }
 
     /// The person's messages a "Summarize from here" replaced: Claude's
@@ -431,6 +474,7 @@ public struct Transcript: Sendable {
         }
         line.facts(into: &facts)
         if let tail = line.summarizedAfter { summaries.append((tail, items.count)) }
+        if line.advisoryStopHook { advisoryStopHooks.insert(items.count) }
         if let t = line.aiTitle { aiTitle = t }
         if let t = line.customTitle { customTitle = t.isEmpty ? nil : t }
         switch line.queue {
@@ -577,6 +621,7 @@ public struct Transcript: Sendable {
         var goal: GoalStatus?
         /// A "Summarize from here": the last line it kept.
         var summarizedAfter: String?
+        var advisoryStopHook = false
 
         func facts(into f: inout SessionFacts) {
             if let model { f.model = model }
@@ -887,6 +932,9 @@ public struct Transcript: Sendable {
             if let ms = object["durationMs"] as? Int {
                 line.items.append((TranscriptItem(id: line.id, kind: .notice(.turnEnded(milliseconds: ms))), nil))
             }
+        case "stop_hook_summary":
+            line.advisoryStopHook = object["preventedContinuation"] as? Bool == false
+                && (object["hookAdditionalContext"] as? [String])?.contains(where: { !$0.isEmpty }) == true
         case "local_command":
             readUserText(content, into: &line)
         case "away_summary":
@@ -1339,20 +1387,23 @@ public enum TranscriptRow: Identifiable, Sendable, Equatable {
 // MARK: - Turns
 
 /// A finished turn as the Codex app shows it: its work folded under one
-/// line ("Worked for 1m 5s"), then the agent's last answer.
+/// line ("Worked for 1m 5s"), then the agent's answer.
 public struct TurnFold: Sendable, Equatable, Identifiable {
     /// The steps and the words between them, folded away; empty when the
     /// agent answered at once.
     public let rows: [TranscriptRow]
-    /// The turn's last answer.
+    /// The turn's main answer.
     public let answer: TranscriptRow
+    /// A reply to advisory Stop hook context after the main answer.
+    public let followUp: [TranscriptRow]
     /// How long the agent worked, when the transcript tells.
     public let milliseconds: Int?
 
-    public init(rows: [TranscriptRow], answer: TranscriptRow, milliseconds: Int?) {
+    public init(rows: [TranscriptRow], answer: TranscriptRow, milliseconds: Int?, followUp: [TranscriptRow] = []) {
         self.rows = rows
         self.answer = answer
         self.milliseconds = milliseconds
+        self.followUp = followUp
     }
 
     public var id: String { "turn:" + answer.id }
@@ -1416,14 +1467,44 @@ extension TranscriptRow {
         return false
     }
 
+    private var canFollowAdvisoryStopHook: Bool {
+        if isAnswer { return true }
+        if case .compacted = notice { return true }
+        guard case .activity(_, let items) = self else { return false }
+        return items.allSatisfy { item in
+            switch item.kind {
+            case .thinking: true
+            case .tool(let call): call.isInspection
+            default: false
+            }
+        }
+    }
+
+    /// A reply to advisory Stop hook context belongs after the main answer
+    /// when the agent only inspected the findings.
+    fileprivate static func primaryAnswer(in rows: [TranscriptRow], from last: Int, through first: Int) -> Int {
+        var answer = last
+        var end = last + 1
+        for index in (first ..< last).reversed() {
+            let row = rows[index]
+            if row.startsWork { break }
+            if row.notice != nil, !row.canFollowAdvisoryStopHook { break }
+            guard case .item(let item) = row, item.followedByAdvisoryStopHook else { continue }
+            guard rows[(index + 1) ..< end].allSatisfy(\.canFollowAdvisoryStopHook) else { break }
+            answer = index
+            end = index
+        }
+        return answer
+    }
+
     fileprivate var notice: Notice? {
         if case .item(let item) = self, case .notice(let notice) = item.kind { return notice }
         return nil
     }
 
-    /// The rows with each finished turn folded: what came between what set
-    /// the agent to work and its last answer, when only notices follow
-    /// that answer. A turn ends at the next message, or at the line saying
+    /// The rows with each finished turn folded around its main answer.
+    /// A reply that only addresses an advisory Stop hook follows that answer.
+    /// A turn ends at the next message, or at the line saying
     /// it ended: what comes after that line is a turn of its own, which
     /// something else started (another session's message, a task that
     /// ended), shown first. A turn that ends without an answer (a question,
@@ -1433,26 +1514,23 @@ extension TranscriptRow {
     public static func pieces(_ rows: some Collection<TranscriptRow>, openEnd: Bool) -> [TurnPiece] {
         let rows = Array(rows)
         var pieces: [TurnPiece] = []
+        var sawStart = false
         var i = 0
-        // Rows before the first message: the start of the conversation isn't loaded.
-        while i < rows.count, !rows[i].startsWork {
-            pieces.append(.row(rows[i]))
-            i += 1
-        }
         while i < rows.count {
             let start = i
-            var end = start + 1
+            let byPerson = rows[start].startsWork
+            if byPerson { sawStart = true }
+            var end = start
             var closed = false
-            while end < rows.count, !rows[end].startsWork {
+            repeat {
                 end += 1
                 if case .turnEnded = rows[end - 1].notice {
                     closed = true
                     break
                 }
-            }
+            } while end < rows.count && !rows[end].startsWork
             // What started it shows: the person's message, or the notices
             // that came before the agent went back to work.
-            let byPerson = rows[start].startsWork
             var body = start + 1
             if !byPerson {
                 body = start
@@ -1461,7 +1539,8 @@ extension TranscriptRow {
             for row in rows[start ..< body] { pieces.append(.row(row)) }
             var last = end - 1
             while last >= body, rows[last].notice != nil { last -= 1 }
-            if last >= body, rows[last].isAnswer, closed || !(openEnd && end == rows.count) {
+            let answer = last >= body && rows[last].isAnswer ? Self.primaryAnswer(in: rows, from: last, through: body) : nil
+            if let answer, closed || !(openEnd && end == rows.count), sawStart || answer < last {
                 let trailing = rows[(last + 1) ..< end]
                 let ended = trailing.compactMap { row -> Int? in
                     if case .turnEnded(let ms) = row.notice { return ms }
@@ -1470,9 +1549,13 @@ extension TranscriptRow {
                 // The time a turn took counts from what started it; after an
                 // answered question, from the first step after it.
                 let afterQuestion = if case .item(let item) = rows[start], case .tool = item.kind { true } else { false }
-                let began = afterQuestion ? rows[body].time : rows[start].time
+                let began = sawStart ? rows[afterQuestion ? body : start].time : nil
                 let worked = (afterQuestion ? nil : ended) ?? Self.milliseconds(from: began, to: rows[last].time)
-                pieces.append(.turn(TurnFold(rows: Array(rows[body ..< last]), answer: rows[last], milliseconds: worked)))
+                // Leave work from a partially loaded turn visible.
+                let work = rows[body ..< answer]
+                if !sawStart { pieces.append(contentsOf: work.map(TurnPiece.row)) }
+                pieces.append(.turn(TurnFold(rows: sawStart ? Array(work) : [], answer: rows[answer], milliseconds: worked,
+                                             followUp: Array(rows[(answer + 1) ..< (last + 1)]))))
                 for row in trailing {
                     if case .turnEnded = row.notice { continue }
                     pieces.append(.row(row))
@@ -1532,8 +1615,9 @@ extension Transcript {
         func finishDelivery() {
             guard !delivered.isEmpty else { return }
             defer { delivered.removeAll() }
-            guard let index = rows.lastIndex(where: { $0.notice == nil }),
-                  case .item(var answer) = rows[index], case .text = answer.kind else { return }
+            guard let last = rows.lastIndex(where: { $0.notice == nil }) else { return }
+            let index = TranscriptRow.primaryAnswer(in: rows, from: last, through: 0)
+            guard case .item(var answer) = rows[index], case .text = answer.kind else { return }
             var seen = Set(answer.pictures.map(\.url))
             answer.pictures += delivered.filter { seen.insert($0.url).inserted }
             rows[index] = .item(answer)
@@ -1558,6 +1642,11 @@ extension Transcript {
                 run.append(item)
             case .tool, .thinking:
                 run.append(item)
+            case .text:
+                close()
+                var answer = item
+                answer.followedByAdvisoryStopHook = advisoryStopHooks.contains(i + 1)
+                rows.append(.item(answer))
             default:
                 close()
                 let row = TranscriptRow.item(item)

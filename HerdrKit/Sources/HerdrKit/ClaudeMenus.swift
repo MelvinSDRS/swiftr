@@ -36,7 +36,7 @@ public struct EffortMenu: Sendable, Equatable {
     public var caption: [String]
     /// The hint at the bottom (`←/→ to adjust · … · Esc to cancel`).
     public var hint: String
-    /// `s for this session only` is offered.
+    /// `s for this session only` is offered (2.1.337: `s to use this session only`).
     public var takesSession: Bool
 
     /// The arrows that bring the mark to level `index`.
@@ -59,7 +59,7 @@ public struct EffortMenu: Sendable, Equatable {
         let mark = Double(track.mark)
         let current = names.indices.min { abs(names[$0].center - mark) < abs(names[$1].center - mark) } ?? 0
         var menu = EffortMenu(title: "Effort", levels: names.map(\.text), current: current, caption: [], hint: trim(lines[hintAt]),
-                              takesSession: lines[hintAt].contains("for this session only"))
+                              takesSession: lines[hintAt].contains("this session only"))
         // Ultracode, after the scale on its line: `Ultracode  off`.
         let after = String(Array(lines[trackAt]).dropFirst(track.end + 1)).split(separator: " ").map(String.init)
         if let u = after.firstIndex(where: { $0.lowercased() == "ultracode" }), u + 1 < after.count {

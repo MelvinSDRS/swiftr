@@ -79,6 +79,16 @@ import Testing
         #expect(m.caption.first?.hasPrefix("May use excessive tokens") == true)
     }
 
+    @Test func effortHintOf2_1_337() throws {
+        // 2.1.337 words the session key as the model picker does.
+        let screen = Self.effort.replacingOccurrences(
+            of: "←/→ to adjust · Enter to confirm · s for this session only · Esc to cancel",
+            with: "←/→ to adjust · s to use this session only · Enter to save · Esc to cancel")
+        let e = try #require(ScreenPrompt.parse(screen: screen)?.effortMenu)
+        #expect(e.takesSession)
+        #expect(e.current == 1)
+    }
+
     @Test func effortIsNotTheModelPickersLine() {
         // The model picker's own effort line isn't the effort menu.
         let picker = ModelPickerTests.head + ModelPickerTests.firstModels + """

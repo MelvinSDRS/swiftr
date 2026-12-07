@@ -270,6 +270,7 @@ struct MenuKeys: ViewModifier {
         if mods == .control, c == "a" || c == "\u{01}" { return "ctrl+a" }
         if mods == .control, c == "b" || c == "\u{02}" { return "ctrl+b" }
         if mods.isEmpty, c == "s" { return "s" }
+        if mods.isEmpty, c == "d" { return "d" }
         return nil
     }
 }
@@ -464,8 +465,9 @@ struct ClaudeMenuCard: View {
 // MARK: - /effort
 
 /// Claude Code's effort menu (`/effort`): its levels as a stair (← →, a
-/// click, a drag), Ultracode (Tab), then Set as Default (Enter) or Use in
-/// This Session (`s`). What is asked shows at once; Claude's menu follows.
+/// click, a drag), Ultracode (Tab), then This Session (Enter here, `s` in
+/// Claude's menu) or Set as Default (D here, Enter there). What is asked
+/// shows at once; Claude's menu follows.
 struct EffortCard: View {
     let feed: TranscriptFeed
     let menu: EffortMenu?
@@ -536,19 +538,26 @@ struct EffortCard: View {
                 .help("Esc on Claude's screen: the effort stays as it was")
             }
             if menu?.takesSession != false {
-                Button { Task { await feed.menus.choose("s") } } label: {
-                    KeyedLabel(title: "This Session", key: "S", size: size)
+                Button { Task { await feed.menus.choose("enter") } } label: {
+                    KeyedLabel(title: "Set as Default", key: "D", size: size)
                 }
                 .buttonStyle(.bordered)
                 .disabled(menu == nil)
+                .help("Enter on Claude's screen: new sessions start with it too")
+                Button { Task { await feed.menus.choose("s") } } label: {
+                    KeyedLabel(title: "This Session", key: "↩", size: size, onAccent: true)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(menu == nil)
                 .help("s on Claude's screen: new sessions keep your default")
+            } else {
+                Button { Task { await feed.menus.choose("enter") } } label: {
+                    KeyedLabel(title: "Set as Default", key: "↩", size: size, onAccent: true)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(menu == nil)
+                .help("Enter on Claude's screen: new sessions start with it too")
             }
-            Button { Task { await feed.menus.choose("enter") } } label: {
-                KeyedLabel(title: "Set as Default", key: "↩", size: size, onAccent: true)
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(menu == nil)
-            .help("Enter on Claude's screen: new sessions start with it too")
         }
         .font(.system(size: size * 0.88))
         .padding(.top, size * 0.3)
@@ -565,7 +574,8 @@ private extension String {
 
 /// `/model` (⌥P): Claude Code's models as rows. ↑ ↓ or a click put its
 /// cursor on one, whose effort shows on its row as a small stair (← →, a
-/// click, a drag); then Set as Default (Enter) or Use in This Session (`s`).
+/// click, a drag); then This Session (Enter here, `s` in Claude's menu) or
+/// Set as Default (D here, Enter there).
 struct ModelPickerCard: View {
     let feed: TranscriptFeed
     /// Nil while the picker opens.
@@ -606,7 +616,8 @@ struct ModelPickerCard: View {
         let shown = opening ? nil : prompt.flatMap(driver.rowShown)
         let p = opening ? Self.shape ?? Self.sample : prompt
         CardFrame(tint: .gray) {
-            CardHeader(title: "Model", subtitle: p?.modelPicker?.about, subtitlePending: opening, symbol: "cpu", tint: .purple, size: size,
+            // Not Claude's own line (`about`): it says the pick becomes the default, and here Enter takes it for this session.
+            CardHeader(title: "Model", subtitle: "Enter: this session · D: default for new sessions", symbol: "cpu", tint: .purple, size: size,
                        terminalLabel: "Show in Terminal", openTerminal: openTerminal)
             if let p, let picker = p.modelPicker {
                 list(p, picker: picker, shown: shown)
@@ -756,18 +767,18 @@ struct ModelPickerCard: View {
             }
             .buttonStyle(.glass)
             .help("Esc on Claude's screen")
-            Button { Task { await feed.menus.choose("s") } } label: {
-                KeyedLabel(title: "This Session", key: "S", size: size)
+            Button { Task { await feed.menus.choose("enter") } } label: {
+                KeyedLabel(title: "Set as Default", key: "D", size: size)
             }
             .buttonStyle(.glass)
             .disabled(!chosen)
-            .help("s on Claude's screen: new sessions keep your default")
-            Button { Task { await feed.menus.choose("enter") } } label: {
-                KeyedLabel(title: "Set as Default", key: "↩", size: size, onAccent: true)
+            .help("Enter on Claude's screen: new sessions start with it too")
+            Button { Task { await feed.menus.choose("s") } } label: {
+                KeyedLabel(title: "This Session", key: "↩", size: size, onAccent: true)
             }
             .buttonStyle(.glassProminent)
             .disabled(!chosen)
-            .help("Enter on Claude's screen: new sessions start with it too")
+            .help("s on Claude's screen: new sessions keep your default")
         }
         .font(.system(size: size * 0.88))
     }

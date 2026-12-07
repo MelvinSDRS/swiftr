@@ -447,8 +447,10 @@ final class ClaudeMenuDriver {
 
     // MARK: Keys from the card
 
-    /// A key on the card, as in Claude's menu (`left`, `enter`, `s`,
-    /// `ctrl+a`…): false when the card leaves it to others.
+    /// A key on the card, as in Claude's menu (`left`, `s`, `ctrl+a`…),
+    /// except in `/effort` and `/model`: there Enter takes the choice for
+    /// this session (Claude's `s`) and `d` makes it the default (Claude's
+    /// Enter). False when the card leaves the key to others.
     @discardableResult
     func key(_ name: String) -> Bool {
         guard let kind, let feed else { return false }
@@ -457,20 +459,30 @@ final class ClaudeMenuDriver {
         case (.effort, "left"): stepEffort(-1)
         case (.effort, "right"): stepEffort(1)
         case (.effort, "tab"): toggleUltracode()
+        case (.effort, "enter"):
+            // Claude's hint may offer no `s`: Enter is then its only way to confirm.
+            let session = p?.effortMenu?.takesSession != false
+            Task { await choose(session ? "s" : "enter") }
         case (.effort, "s"):
             guard p?.effortMenu?.takesSession != false else { return false }
             Task { await choose("s") }
+        case (.effort, "d"):
+            guard p?.effortMenu?.takesSession != false else { return false }
+            Task { await choose("enter") }
         case (.model, "up"): stepModel(-1)
         case (.model, "down"): stepModel(1)
         case (.model, "left"): stepModelEffort(-1)
         case (.model, "right"): stepModelEffort(1)
         case (.model, "s"):
             Task { await choose("s") }
+        case (.model, "d"):
+            // As Set as Default's button: only with a model under the cursor.
+            if let p, case .model? = rowShown(p) { Task { await choose("enter") } }
         case (.model, "enter"):
             if let p, rowShown(p) == .more {
                 openOrCloseMore()
             } else {
-                Task { await choose("enter") }
+                Task { await choose("s") }
             }
         case (.resume, "up"): moveResume(-1)
         case (.resume, "down"): moveResume(1)
@@ -704,6 +716,10 @@ final class ClaudeMenuDriver {
                     _ = await changedScreen(from: before, within: 1.5)
                     gone = await menuGone(kind, within: 0.3)
                 }
+            } else if key == "s", !(await menuShown(kind, within: 0.5)) {
+                // With no menu up, `s` would stay in Claude's input box as a word.
+                gone = true
+                problem = "Claude's menu isn't open any more: nothing was chosen."
             } else {
                 try await feed.typeAsPerson(key)
                 gone = await menuGone(kind, within: 2)
@@ -722,6 +738,18 @@ final class ClaudeMenuDriver {
             if kind == .resume, key == "enter" { feed.followCommand() }
         }
         feed.rereadScreen()
+    }
+
+    /// Whether Claude's screen shows `kind`'s menu, looking `seconds` at
+    /// most: a redraw shows none for an instant.
+    private func menuShown(_ kind: ClaudeMenuKind?, within seconds: Double) async -> Bool {
+        guard let feed, let kind else { return false }
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            if let screen = try? await feed.readScreen(), ClaudeMenuKind(feed.parsePrompt(screen)) == kind { return true }
+            try? await Task.sleep(for: .milliseconds(40))
+        } while Date() < end
+        return false
     }
 
     private func menuGone(_ kind: ClaudeMenuKind?, within seconds: Double) async -> Bool {

@@ -704,6 +704,9 @@ extension TranscriptFeed {
     /// (↑ ↓ ↩ Esc, a digit), as in its terminal: pressed after those before
     /// it, and the menu's card follows its cursor.
     func menuKey(_ key: String) {
+        // A card's choice is closing the menu: a second ↩ would press `s`
+        // again, into Claude's input box.
+        if menus.closing { return }
         // `/effort`, `/model`, `/resume`: their card takes the key.
         if menus.kind != nil, menus.key(key) { return }
         menuKeys.append(key)
@@ -768,9 +771,19 @@ extension TranscriptFeed {
     /// menu's card would choose it.
     private func chooseInMenu(number: Int?) async {
         guard let screen = try? await readScreen() else { return }
-        if agent == .claude, ScreenPrompt.parse(screen: screen)?.modelPicker != nil {
-            if number == nil { await takeModel(sessionOnly: false) }
-            return
+        // `/model` and `/effort`: ↩ takes the choice for this session only, as on their cards.
+        if agent == .claude, let shown = ScreenPrompt.parse(screen: screen) {
+            if shown.modelPicker != nil {
+                if number == nil { await takeModel(sessionOnly: true) }
+                return
+            }
+            if let effort = shown.effortMenu {
+                if number == nil {
+                    try? await press([effort.takesSession ? "s" : "enter"])
+                    rereadScreen()
+                }
+                return
+            }
         }
         guard let menu = parsePrompt(screen) else {
             if number == nil {

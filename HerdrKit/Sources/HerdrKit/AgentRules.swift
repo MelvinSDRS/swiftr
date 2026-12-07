@@ -18,6 +18,44 @@ public enum AgentAlert: Sendable, Equatable {
     }
 }
 
+/// The agents that alerted while the person looked elsewhere, and that they
+/// haven't seen since: what the Dock icon counts, as Mail counts unread
+/// mail. Notifications play no part: they may be off, or refused by macOS.
+public struct UnseenAgents: Sendable, Equatable {
+    /// Their terminals' addresses.
+    public private(set) var addresses: Set<String> = []
+
+    public init() {}
+
+    public var count: Int { addresses.count }
+
+    /// The Dock icon's badge: nothing at 0, else the count.
+    public var badge: String? { addresses.isEmpty ? nil : String(addresses.count) }
+
+    /// An agent's status word went from `previous` to `next`. Back at work,
+    /// it leaves the count. An alert while the person looks elsewhere brings
+    /// it in, by the alerts' own rules: a sub-agent tells through its parent,
+    /// and a terminal without a pane isn't shown.
+    public mutating func statusChanged(_ address: String, previous: String?, next: String?, looking: Bool, subagent: Bool, hasPane: Bool) {
+        if next == "working" {
+            addresses.remove(address)
+            return
+        }
+        guard !looking, !subagent, hasPane, AgentAlert.on(previous: previous, next: next, looking: looking) != nil else { return }
+        addresses.insert(address)
+    }
+
+    /// The person looks at these terminals.
+    public mutating func looked(at shown: some Sequence<String>) {
+        addresses.subtract(shown)
+    }
+
+    /// Only the terminals still there stay.
+    public mutating func keep(where isThere: (String) -> Bool) {
+        addresses = addresses.filter(isThere)
+    }
+}
+
 /// Claude Code's session title, as it puts it in the terminal title.
 public enum ClaudeTitle {
     /// Claude's titles before the session has one of its own.

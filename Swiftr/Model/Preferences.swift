@@ -219,6 +219,9 @@ final class Preferences {
     var sleepAfter: SleepAfter { didSet { defaults.set(sleepAfter.rawValue, forKey: "sleepAfter") } }
     /// Notifications when an agent needs you or finished.
     var agentNotifications: Bool { didSet { defaults.set(agentNotifications, forKey: "agentNotifications") } }
+    /// The Dock icon counts the agents that need you or finished while you
+    /// looked elsewhere, until you look at them.
+    var showsDockCount: Bool { didSet { defaults.set(showsDockCount, forKey: "showsDockCount") } }
     /// Sound names (macOS sounds, or one in ~/Library/Sounds); "" for none.
     var needsYouSound: String { didSet { defaults.set(needsYouSound, forKey: "needsYouSound") } }
     var finishedSound: String { didSet { defaults.set(finishedSound, forKey: "finishedSound") } }
@@ -275,6 +278,7 @@ final class Preferences {
         let lines = defaults.integer(forKey: "scrollback")
         scrollback = lines > 0 ? lines : 10_000
         agentNotifications = defaults.object(forKey: "agentNotifications") as? Bool ?? true
+        showsDockCount = defaults.object(forKey: "showsDockCount") as? Bool ?? true
         sleepAfter = SleepAfter(rawValue: defaults.integer(forKey: "sleepAfter")) ?? .never
         needsYouSound = defaults.string(forKey: "needsYouSound") ?? "Funk"
         finishedSound = defaults.string(forKey: "finishedSound") ?? "Glass"

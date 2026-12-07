@@ -1,0 +1,2 @@
+What's New
+• The Dock icon counts the agents that need you or are done, until you look at them.

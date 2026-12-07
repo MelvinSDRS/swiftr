@@ -20,6 +20,72 @@ import Testing
     }
 }
 
+@Suite struct UnseenAgentsTests {
+    @Test func alertsWhileLookingElsewhereCount() {
+        var unseen = UnseenAgents()
+        #expect(unseen.badge == nil)
+        unseen.statusChanged("t1", previous: "working", next: "blocked", looking: false, subagent: false, hasPane: true)
+        unseen.statusChanged("t2", previous: "working", next: "idle", looking: false, subagent: false, hasPane: true)
+        #expect(unseen.addresses == ["t1", "t2"])
+        #expect(unseen.badge == "2")
+    }
+
+    @Test func nothingCountsWhileLooking() {
+        var unseen = UnseenAgents()
+        // Needing you alerts even then, with a sound: it is seen all the same.
+        unseen.statusChanged("t1", previous: "working", next: "blocked", looking: true, subagent: false, hasPane: true)
+        unseen.statusChanged("t2", previous: "working", next: "idle", looking: true, subagent: false, hasPane: true)
+        #expect(unseen.count == 0)
+        #expect(unseen.badge == nil)
+    }
+
+    @Test func noAlertNoCount() {
+        var unseen = UnseenAgents()
+        unseen.statusChanged("t1", previous: "idle", next: "done", looking: false, subagent: false, hasPane: true)
+        unseen.statusChanged("t1", previous: "working", next: nil, looking: false, subagent: false, hasPane: true)
+        unseen.statusChanged("t1", previous: "blocked", next: "error", looking: false, subagent: false, hasPane: true)
+        #expect(unseen.count == 0)
+    }
+
+    @Test func subagentsAndHiddenTerminalsDontCount() {
+        var unseen = UnseenAgents()
+        unseen.statusChanged("t1", previous: "working", next: "blocked", looking: false, subagent: true, hasPane: true)
+        unseen.statusChanged("t2", previous: "working", next: "idle", looking: false, subagent: false, hasPane: false)
+        #expect(unseen.count == 0)
+    }
+
+    @Test func eachAgentCountsOnce() {
+        var unseen = UnseenAgents()
+        unseen.statusChanged("t1", previous: "working", next: "blocked", looking: false, subagent: false, hasPane: true)
+        unseen.statusChanged("t1", previous: "blocked", next: "idle", looking: false, subagent: false, hasPane: true)
+        #expect(unseen.badge == "1")
+    }
+
+    @Test func backAtWorkLeaves() {
+        var unseen = UnseenAgents()
+        unseen.statusChanged("t1", previous: "working", next: "blocked", looking: false, subagent: false, hasPane: true)
+        unseen.statusChanged("t1", previous: "blocked", next: "working", looking: false, subagent: false, hasPane: true)
+        #expect(unseen.count == 0)
+    }
+
+    @Test func aLookClearsWhatIsShown() {
+        var unseen = UnseenAgents()
+        unseen.statusChanged("t1", previous: "working", next: "idle", looking: false, subagent: false, hasPane: true)
+        unseen.statusChanged("server/t4", previous: "working", next: "blocked", looking: false, subagent: false, hasPane: true)
+        unseen.looked(at: ["t1", "t9"])
+        #expect(unseen.addresses == ["server/t4"])
+    }
+
+    @Test func goneTerminalsLeave() {
+        var unseen = UnseenAgents()
+        unseen.statusChanged("t1", previous: "working", next: "idle", looking: false, subagent: false, hasPane: true)
+        unseen.statusChanged("t2", previous: "working", next: "idle", looking: false, subagent: false, hasPane: true)
+        unseen.keep { $0 != "t2" }
+        #expect(unseen.addresses == ["t1"])
+        #expect(unseen.badge == "1")
+    }
+}
+
 @Suite struct ClaudeTitleTests {
     @Test func dropsStatusMarks() {
         #expect(ClaudeTitle.clean("✳ Fix login") == "Fix login")

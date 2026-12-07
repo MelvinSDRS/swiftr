@@ -18,6 +18,12 @@ final class AgentAlerts: NSObject, UNUserNotificationCenterDelegate {
     @ObservationIgnored private var asked = false
     /// Terminals with a notification on screen.
     @ObservationIgnored private var posted: Set<String> = []
+    /// Agents that alerted while the person looked elsewhere, not seen since:
+    /// the Dock icon's count. Kept apart from `posted`, so it holds with
+    /// notifications off or refused.
+    @ObservationIgnored private(set) var unseen = UnseenAgents() {
+        didSet { if unseen != oldValue { showCount() } }
+    }
 
     init(model: AppModel) {
         self.model = model
@@ -70,14 +76,15 @@ final class AgentAlerts: NSObject, UNUserNotificationCenterDelegate {
         // Back at work: a notice that it waited or finished is old news.
         if now == "working" { withdraw([address]) }
         // A sub-agent tells through its parent; a terminal without a pane isn't shown.
-        if let parent = m.parent, !parent.isEmpty { return }
-        guard model.place(of: address) != nil else { return }
+        let subagent = m.parent.map { !$0.isEmpty } ?? false
+        let hasPane = model.place(of: address) != nil
         let looking = model.isLooking(at: address)
-        guard let alert = AgentAlert.on(previous: before, next: now, looking: looking) else { return }
+        unseen.statusChanged(address, previous: before, next: now, looking: looking, subagent: subagent, hasPane: hasPane)
+        guard !subagent, hasPane, let alert = AgentAlert.on(previous: before, next: now, looking: looking) else { return }
         let sound = !herdrAppPlaysSounds
         let notify = !looking && model.prefs.agentNotifications && !herdrAppInFront
         #if DEBUG
-        debugLog.append("\(alert) \(address) looking=\(looking) sound=\(sound) notify=\(notify)\(Self.quiet ? " quiet" : "")")
+        debugLog.append("\(alert) \(address) looking=\(looking) sound=\(sound) notify=\(notify) unseen=\(unseen.count)\(Self.quiet ? " quiet" : "")")
         // A test build's notices would pass for the installed app's.
         if Self.quiet { return }
         #endif
@@ -109,9 +116,24 @@ final class AgentAlerts: NSObject, UNUserNotificationCenterDelegate {
     }
     #endif
 
-    /// The person looks at these terminals: their notifications can go.
+    /// The person looks at these terminals: their notifications can go, and
+    /// they leave the Dock icon's count.
     func looked(at addresses: [String]) {
+        unseen.looked(at: addresses)
         withdraw(addresses.filter(posted.contains))
+    }
+
+    /// Terminals came, went or changed: those gone or ended leave the count.
+    func terminalsChanged() {
+        guard unseen.count > 0 else { return }
+        unseen.keep { model.store.model($0)?.isLive == true }
+    }
+
+    /// The Dock icon's badge: how many agents wait unseen, while the setting
+    /// is on; nothing at 0.
+    func showCount() {
+        let label = model.prefs.showsDockCount ? unseen.badge : nil
+        if NSApp.dockTile.badgeLabel != label { NSApp.dockTile.badgeLabel = label }
     }
 
     func play(_ alert: AgentAlert) {

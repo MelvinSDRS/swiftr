@@ -216,7 +216,7 @@ struct AgentSettings: View {
             }
             Section {
                 AlertFlow()
-                NotificationPicture(on: prefs.agentNotifications)
+                AlertPictures(notifications: prefs.agentNotifications, dockCount: prefs.showsDockCount)
                 Toggle("Show notifications", isOn: $prefs.agentNotifications)
                     .onChange(of: prefs.agentNotifications) { _, on in if on { model.alerts.askPermission() } }
                 if prefs.agentNotifications, model.alerts.permission == .denied {
@@ -224,6 +224,9 @@ struct AgentSettings: View {
                         Button("Open System Settings") { model.alerts.openSystemSettings() }
                     }
                 }
+                Toggle("Show count on Dock icon", isOn: $prefs.showsDockCount)
+                    .onChange(of: prefs.showsDockCount) { model.alerts.showCount() }
+                    .help("The Dock icon counts the agents that need you or finished while you looked elsewhere, until you look at them.")
             } header: {
                 Text("When an agent needs you or is done")
             } footer: {

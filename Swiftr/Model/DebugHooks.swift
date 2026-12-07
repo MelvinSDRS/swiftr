@@ -18,6 +18,7 @@ import SwiftUI
 ///   | "agent-group:done:fold|open" (needsYou, done, working, idle) | "burst-area:x,y,w,h"
 ///   | "pointer:in|out" | "table-focus" | "space-expand:open|fold" | "disclose-at:x,y"
 ///   | "move-row:from,parent,index" | "row-button:x,y" | "hover-at:x,y" | "window-frame:x,y,w,h" | "tab-bar:hide|show"
+///   | "dock-count:on|off" (the Dock icon's count of agents not seen; writes the shared `showsDockCount`)
 ///   | "hover-tab:tb…" | "hover-tab:tb…:close" | "hover-tab:" | "split-drag:-120" | "agents-place:top|bottom"
 ///   | "spaces:fold|open" | "spaces-chevron" | "spaces-plus" | "machine-click:server"
 ///   | "add-machine:open|close" | "add-machine:add=vps" | "add-machine:type=can@10.0.0.7" | "sheet-snapshot:name"
@@ -254,6 +255,10 @@ enum DebugHooks {
         case "tab-bar":
             // What View › Hide Tab Bar and Show Tab Bar do: tab-bar:hide or tab-bar:show.
             model.prefs.showsTabBar = parts.last == "show"
+        case "dock-count":
+            // What Settings › Agents' “Show count on Dock icon” does: dock-count:on|off.
+            model.prefs.showsDockCount = parts.last == "on"
+            model.alerts.showCount()
         case "table-focus":
             // Whether the sidebar's tables take the keyboard, as a click on them
             // would ask: into the actions, then the keyboard goes back.
@@ -1839,6 +1844,9 @@ enum DebugHooks {
         out["claude"] = model.claude.debugState
         out["sleep"] = model.sleepers.debugState
         out["alerts"] = model.alerts.debugLog
+        // The agents the Dock icon counts, and the badge it really shows.
+        out["unseen"] = ["agents": model.alerts.unseen.addresses.sorted(), "dockBadge": NSApp.dockTile.badgeLabel ?? "",
+                         "shown": model.prefs.showsDockCount] as [String: Any]
         out["hit"] = lastHit
         var reading = ReadAloud.shared.debugState
         reading["readingID"] = ReadAloud.shared.readingID ?? ""

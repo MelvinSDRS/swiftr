@@ -772,6 +772,50 @@ private struct Branches: View {
     }
 }
 
+/// What tells you of an agent while you look elsewhere: a notification, and
+/// the count on the Dock icon.
+struct AlertPictures: View {
+    let notifications: Bool
+    let dockCount: Bool
+
+    var body: some View {
+        HStack(spacing: 16) {
+            NotificationPicture(on: notifications)
+            DockCountPicture(on: dockCount)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Swiftr's Dock icon with its count of agents not seen yet, faded while
+/// it's off.
+struct DockCountPicture: View {
+    let on: Bool
+
+    var body: some View {
+        Image(nsImage: NSApp.applicationIconImage)
+            .resizable()
+            .frame(width: 44, height: 44)
+            .overlay(alignment: .topTrailing) {
+                Text("2")
+                    .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 18, minHeight: 18)
+                    .background(.red, in: .capsule)
+                    .offset(x: 5, y: -4)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .glassEffect(.regular, in: .rect(cornerRadius: 16))
+            .opacity(on ? 1 : 0.4)
+            .saturation(on ? 1 : 0)
+            .animation(.snappy, value: on)
+    }
+}
+
 /// A notification as macOS shows Swiftr's, faded while they're off.
 struct NotificationPicture: View {
     let on: Bool
@@ -802,10 +846,7 @@ struct NotificationPicture: View {
         .glassEffect(.regular, in: .rect(cornerRadius: 18))
         .opacity(on ? 1 : 0.4)
         .saturation(on ? 1 : 0)
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 4)
         .animation(.snappy, value: on)
-        .accessibilityHidden(true)
     }
 }
 

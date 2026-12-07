@@ -389,6 +389,7 @@ final class AppModel {
     private func storeChanged(_ change: TerminalStore.Change) {
         switch change {
         case .reset:
+            alerts.terminalsChanged()
             // A fresh snapshot (or a remote reconnect): documents may have moved.
             guard early == nil, link == .connected else { return }
             claude.snapshot()
@@ -400,6 +401,7 @@ final class AppModel {
             }
         case .event(let type, let address, let data, let previous):
             if type == "status" { alerts.statusChanged(address, previous: previous) }
+            alerts.terminalsChanged()
             claude.event(type, address, data: data, previous: previous)
             sleepers.event(type, address)
             feeds.event(type, address)

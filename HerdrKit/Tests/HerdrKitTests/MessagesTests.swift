@@ -1982,6 +1982,34 @@ private func assistant(_ id: String, _ blocks: [[String: Any]], extra: [String: 
         #expect(TurnFold(rows: [steps("s", 1)], answer: rows[2], milliseconds: nil).pictures.isEmpty)
     }
 
+    @Test func longMessagesStayInViewWhileFolded() {
+        // A design written mid-turn, then more work: the turn's answer is a
+        // note on the build, and the design is folded with the steps.
+        let design = String(repeating: "Voici le design du changement de compte. ", count: 12)
+        let rows = [
+            item("p", .prompt("Add a Dock badge", images: 0), 100),
+            item("t1", .text("Reading the code first."), 101),
+            steps("s1", 102),
+            item("t2", .text(design), 200),
+            steps("s2", 201),
+            item("t3", .text("The build runs in the background; I'll go on when it ends."), 300),
+            item("e", .notice(.turnEnded(milliseconds: 200_000)), 301),
+        ]
+        guard case .turn(let turn)? = TranscriptRow.pieces(rows, openEnd: false).last else {
+            Issue.record("Missing finished turn")
+            return
+        }
+        // Still in the fold, where Find and quotes look: only what shows changes.
+        #expect(turn.rows == Array(rows[1 ... 4]))
+        #expect(turn.holds("t2"))
+        #expect(turn.kept == [rows[3]])
+        #expect(!TurnFold.staysInView(rows[1]))
+        #expect(!TurnFold.staysInView(rows[2]))
+        // Characters, not bytes: 399 accented letters take 798 bytes.
+        #expect(!TurnFold.staysInView(item("x", .text(String(repeating: "é", count: 399)), 1)))
+        #expect(TurnFold.staysInView(item("y", .text(String(repeating: "é", count: 400)), 1)))
+    }
+
     @Test func turnsWithoutAnAnswerStayOpen() {
         let stopped = [item("p", .prompt("Go", images: 0), 1), steps("s", 2), item("i", .notice(.interrupted), 3)]
         #expect(TranscriptRow.pieces(stopped, openEnd: false) == stopped.map(TurnPiece.row))

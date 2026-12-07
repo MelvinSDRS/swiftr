@@ -594,8 +594,9 @@ private final class TurnPieces {
 
 /// A finished turn, as the Codex app shows it: "Worked for 1m 5s" over a
 /// line, the work folded under it (open on click, or with ⌃O), then the
-/// agent's last answer. An answer that came at once shows alone. When
-/// Settings show diffs expanded, the fold keeps the turn's edits in view.
+/// agent's last answer. An answer that came at once shows alone. The fold
+/// keeps the agent's long messages in view (a design written mid-turn),
+/// and its edits when Settings show diffs expanded.
 private struct TurnView<Step: View, Answer: View>: View {
     @Environment(\.showsDetails) private var showsDetails
     @Environment(\.expandsDiffs) private var expandsDiffs
@@ -625,12 +626,21 @@ private struct TurnView<Step: View, Answer: View>: View {
                         }
                         .padding(.top, ChatStyle.gap(size) * 0.8)
                         .padding(.bottom, ChatStyle.gap(size) * 0.3)
-                    } else if expandsDiffs {
-                        let edits = changes
-                        if !edits.isEmpty {
-                            VStack(alignment: .leading, spacing: size * 0.55) {
-                                ForEach(edits, id: \.id) { call in
-                                    ToolRow(call: call, running: false, size: size, folder: folder)
+                    } else {
+                        let kept = inView
+                        if !kept.isEmpty {
+                            VStack(alignment: .leading, spacing: ChatStyle.gap(size)) {
+                                ForEach(kept) { part in
+                                    switch part {
+                                    case .message(let row):
+                                        step(row)
+                                    case .edits(_, let calls):
+                                        VStack(alignment: .leading, spacing: size * 0.55) {
+                                            ForEach(calls, id: \.id) { call in
+                                                ToolRow(call: call, running: false, size: size, folder: folder)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             .padding(.top, ChatStyle.gap(size) * 0.8)
@@ -659,17 +669,45 @@ private struct TurnView<Step: View, Answer: View>: View {
         }
     }
 
-    /// The edits folded in the turn that went in, in order.
-    private var changes: [ToolCall] {
-        turn.rows.flatMap { row -> [ToolCall] in
+    /// What stays in view while the turn is folded, in order: the agent's
+    /// long messages, and with diffs expanded, the edits that went in.
+    private var inView: [KeptInView] {
+        var kept: [KeptInView] = []
+        for row in turn.rows {
+            if TurnFold.staysInView(row) {
+                kept.append(.message(row))
+                continue
+            }
+            guard expandsDiffs else { continue }
             let items: [TranscriptItem] = switch row {
             case .item(let item): [item]
             case .activity(_, let items): items
             }
-            return items.compactMap { item in
+            let edits = items.compactMap { item -> ToolCall? in
                 guard case .tool(let call) = item.kind, ToolRow.showsChange(call) else { return nil }
                 return call
             }
+            guard let first = edits.first else { continue }
+            // Edits one after the other stay together, as before.
+            if case .edits(let id, let calls)? = kept.last {
+                kept[kept.count - 1] = .edits(id: id, calls: calls + edits)
+            } else {
+                kept.append(.edits(id: "edits:" + first.id, calls: edits))
+            }
+        }
+        return kept
+    }
+}
+
+/// What a folded turn keeps in view: a long message, or edits in a row.
+private enum KeptInView: Identifiable {
+    case message(TranscriptRow)
+    case edits(id: String, calls: [ToolCall])
+
+    var id: String {
+        switch self {
+        case .message(let row): row.id
+        case .edits(let id, _): id
         }
     }
 }

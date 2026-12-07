@@ -1435,6 +1435,22 @@ public struct TurnFold: Sendable, Equatable, Identifiable {
         guard let id else { return false }
         return rows.contains { $0.id == id }
     }
+
+    /// Messages this long stay in view while their turn is folded: what the
+    /// agent wrote mid-turn for the person to read (a design, a plan, a
+    /// question), not a note on its next step. Such notes run under 230
+    /// characters (637 measured in Claude sessions, 2026-12).
+    public static let longMessage = 400
+
+    /// Whether `row`, folded in a turn, stays in view while the turn is folded.
+    public static func staysInView(_ row: TranscriptRow) -> Bool {
+        guard case .item(let item) = row, case .text(let text) = item.kind else { return false }
+        // Bytes first, at once: a text has no more characters than bytes.
+        return text.utf8.count >= longMessage && text.count >= longMessage
+    }
+
+    /// The agent's long messages among the folded rows, in order.
+    public var kept: [TranscriptRow] { rows.filter(Self.staysInView) }
 }
 
 /// What a chat lists once finished turns are folded.

@@ -612,6 +612,7 @@ private struct CommandView: View {
             VStack(alignment: .leading, spacing: size * 0.4) {
                 Label(name, systemImage: name.hasPrefix("!") ? "terminal" : "slash.circle")
                     .font(CodeFont.font(size * 0.92, family: codeFamily))
+                    .textSelection(.enabled)
                     .findMark(find, .body)
                 if let output, !output.isEmpty {
                     // In full while Find shows words in it.
@@ -668,7 +669,7 @@ private struct ActivityView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: size * 0.55) {
             if items.count > 1 {
-                Button {
+                ClickLine {
                     let now = !expanded
                     withAnimation(.snappy(duration: 0.2)) { unfolded = now }
                 } label: {
@@ -689,7 +690,6 @@ private struct ActivityView: View {
                     .foregroundStyle(hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(ChatStyle.stepText))
                     .contentShape(.rect)
                 }
-                .buttonStyle(.plain)
                 .onHover { hovering = $0 }
             }
             // While the agent works, its last steps show under the line.
@@ -806,7 +806,7 @@ private struct ThinkingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: size * 0.4) {
-            Button {
+            ClickLine {
                 opened = !open
             } label: {
                 HStack(spacing: 7) {
@@ -822,7 +822,6 @@ private struct ThinkingView: View {
                 .foregroundStyle(hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(ChatStyle.stepText))
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
             .onHover { hovering = $0 }
             if open {
                 Text(text)
@@ -901,7 +900,7 @@ struct ToolRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button {
+            ClickLine {
                 opened = !open
             } label: {
                 HStack(spacing: 7) {
@@ -943,7 +942,6 @@ struct ToolRow: View {
                 .foregroundStyle(hovering || open ? AnyShapeStyle(.primary) : AnyShapeStyle(ChatStyle.stepText))
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
             .onHover { hovering = $0 }
             if let note = call.result?.declined, !note.isEmpty {
                 Label(note, systemImage: "arrow.uturn.backward")
@@ -2137,13 +2135,13 @@ struct TurnHeader: View {
         .font(.system(size: size * 0.95))
         .foregroundStyle(hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
         if let action {
-            Button(action: action) {
+            ClickLine(action: action) {
                 words.contentShape(.rect)
             }
-            .buttonStyle(.plain)
             .onHover { hovering = $0 }
         } else {
             words
+                .textSelection(.enabled)
         }
     }
 

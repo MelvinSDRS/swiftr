@@ -147,6 +147,8 @@ private struct MessageList: View {
     @FocusState private var findFocused: Bool
     /// Words selected in the conversation, and the button that quotes them.
     @State private var quoteOffer = QuoteOffer()
+    /// Words are selected across the AppKit list's texts: the rows drawn stay.
+    @State private var selectionHeld = false
     /// The rows last folded into turns (`TurnPieces`).
     @State private var turns = TurnPieces()
     /// Counts the returns to the end: only the last one's wait shortens the list.
@@ -245,7 +247,7 @@ private struct MessageList: View {
             // The room above what floats at the bottom; the list itself runs under it.
             GeometryReader { room in
                 AppKitList(content: content, roomAbove: room.size.height, topCover: finding ? findBarHeight : 0,
-                           position: $position, geometry: Self.geometry, changed: geometryChanged)
+                           selection: selectionHooks, position: $position, geometry: Self.geometry, changed: geometryChanged)
                     .overlay(alignment: .bottom) {
                         AppKitListShade(height: room.safeAreaInsets.bottom, surface: Color(nsColor: model.prefs.theme.backgroundColor))
                     }
@@ -265,6 +267,35 @@ private struct MessageList: View {
             .scrollEdgeEffectStyle(.soft, for: .bottom)
             .onScrollGeometryChange(for: ListGeometry.self, of: Self.geometry, action: geometryChanged)
         }
+    }
+
+    /// What the selection across the AppKit list's texts asks of the pane.
+    private var selectionHooks: SelectionHooks {
+        SelectionHooks(offer: quoteOffer, address: feed.address, session: feed.session,
+                       allText: { [feed, folder] in await Self.wholeText(feed, folder: folder) },
+                       held: { [held = $selectionHeld] in held.wrappedValue = $0 })
+    }
+
+    /// The whole conversation as it shows (⌘A, then ⌘C), its older rows read
+    /// first: they come into the feed as a scroll to the top brings them,
+    /// still not drawn.
+    private static func wholeText(_ feed: TranscriptFeed, folder: String) async -> String {
+        let session = feed.session
+        var waits = 0
+        while !feed.atStart, feed.session == session {
+            if feed.loadingEarlier {
+                // The list reads some now: once it's done.
+                waits += 1
+                if waits > 200 { break }
+                try? await Task.sleep(for: .milliseconds(25))
+                continue
+            }
+            // A read that brought nothing: the file can't be read further.
+            let reads = feed.prepended
+            await feed.loadEarlier()
+            if feed.prepended == reads { break }
+        }
+        return SelectionText.conversation(feed.rows, folder: folder)
     }
 
     /// The rows drawn, each finished turn folded under how long it took, as
@@ -309,9 +340,11 @@ private struct MessageList: View {
         .environment(\.transcriptFeed, feed)
         .environment(\.showsDetails, feed.showsDetails)
         .environment(\.showsRowTimes, true)
+        .environment(\.selectsAcross, appKitList)
         .background {
             HoldsPlace(holding: prepending)
-            SelectionWatch(offer: quoteOffer, address: feed.address)
+            // The AppKit list's selection shows the offer itself.
+            if !appKitList { SelectionWatch(offer: quoteOffer, address: feed.address) }
         }
     }
 
@@ -550,14 +583,15 @@ private struct MessageList: View {
 
     /// Back at the end for a moment, the older rows drawn on the way up go:
     /// each row drawn costs every frame of a scroll, and every row that comes.
-    /// They come back as before when the top nears again.
+    /// They come back as before when the top nears again. Not while words
+    /// are selected: a row let go would take the selection's end with it.
     private func trimSoon() {
         guard limit > Self.page else { return }
         trims += 1
         let mine = trims
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
-            guard mine == trims, atBottom, !prepending, !finding, flashed == nil, marked == nil, limit > Self.page else { return }
+            guard mine == trims, atBottom, !prepending, !finding, !selectionHeld, flashed == nil, marked == nil, limit > Self.page else { return }
             limit = Self.page
         }
     }

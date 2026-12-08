@@ -872,9 +872,26 @@ enum DebugHooks {
             selectText(parts.count > 1 ? parts[1] : "", model)
         case "select-drag":
             // select-drag:x1,y1,x2,y2 (points from the window's top left): a press, a drag in ten steps, a
-            // release, through NSApp as real ones go, event monitors too. select-drag:x,y,x,y,2: a double click.
-            let v = (parts.count > 1 ? parts[1] : "").split(separator: ",").compactMap { Double($0) }
-            if v.count >= 4 { drag(from: NSPoint(x: v[0], y: v[1]), to: NSPoint(x: v[2], y: v[3]), clicks: v.count > 4 ? Int(v[4]) : 1) }
+            // release, through NSApp as real ones go, event monitors too. select-drag:x,y,x,y,2: a double click;
+            // …,1,shift: with ⇧ held; …,1,hold=1.5: the button held 1.5 s at the end before the release.
+            let items = (parts.count > 1 ? parts[1] : "").split(separator: ",").map(String.init)
+            let v = items.compactMap { Double($0) }
+            let hold = items.first { $0.hasPrefix("hold=") }.flatMap { Double($0.dropFirst(5)) } ?? 0
+            if v.count >= 4 {
+                drag(from: NSPoint(x: v[0], y: v[1]), to: NSPoint(x: v[2], y: v[3]), clicks: v.count > 4 ? Int(v[4]) : 1,
+                     flags: items.contains("shift") ? .shift : [], hold: hold)
+            }
+        case "selection":
+            // selection:test (copies and link clicks go to the dump's conversationSelection, not the clipboard or
+            // a browser) | selection:all (⌘A) | selection:copy (⌘C) | selection:clear | selection:menu:x,y (the
+            // right-click menu's items there, not shown) | selection:hover:x,y (the pointer moved there): the
+            // focused conversation's selection across its texts, in the AppKit list.
+            let rest = (parts.count > 1 ? parts[1] : "").split(separator: ":", maxSplits: 1).map(String.init)
+            if let view = SelectionView.debugView(model.focusedAddress) {
+                if let said = view.debugRun(rest.first ?? "", rest.count > 1 ? rest[1] : "") { debugActions.append(said) }
+            } else {
+                debugActions.append("selection: no conversation in sight")
+            }
         case "quote":
             // quote:ask (the button over the selection) | quote:add:<words> | quote:clear (the focused
             // field's passages) | quote:reveal:<words> (where they came from, as a click on a sent quote).
@@ -1696,15 +1713,19 @@ enum DebugHooks {
         ((view as? T).map { [$0] } ?? []) + view.subviews.flatMap { views(of: type, in: $0) }
     }
 
-    /// `select-drag`: the release and the moves queued first, as a view that
-    /// follows the drag in a loop of its own reads them from the queue.
-    private static func drag(from start: NSPoint, to end: NSPoint, clicks: Int) {
+    /// `select-drag`: the press, the moves and the release, queued in order
+    /// as real ones come: a view that follows the drag in a loop of its own
+    /// reads them from the queue, and `NSApp.currentEvent` is each one in
+    /// turn (the rows' document reads it to send presses over their texts
+    /// to the conversation's selection).
+    private static func drag(from start: NSPoint, to end: NSPoint, clicks: Int, flags: NSEvent.ModifierFlags = [], hold: Double = 0) {
         guard let window = mainWindow else { return }
         func event(_ type: NSEvent.EventType, _ p: NSPoint, count: Int) -> NSEvent? {
-            NSEvent.mouseEvent(with: type, location: NSPoint(x: p.x, y: window.frame.height - p.y), modifierFlags: [],
+            NSEvent.mouseEvent(with: type, location: NSPoint(x: p.x, y: window.frame.height - p.y), modifierFlags: flags,
                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                context: nil, eventNumber: 0, clickCount: count, pressure: type == .leftMouseUp ? 0 : 1)
         }
+        if let down = event(.leftMouseDown, start, count: 1) { NSApp.postEvent(down, atStart: false) }
         if clicks > 1 {
             for n in 1 ..< clicks {
                 if let up = event(.leftMouseUp, start, count: n) { NSApp.postEvent(up, atStart: false) }
@@ -1717,8 +1738,15 @@ enum DebugHooks {
                 if let moved = event(.leftMouseDragged, p, count: 1) { NSApp.postEvent(moved, atStart: false) }
             }
         }
-        if let up = event(.leftMouseUp, clicks > 1 ? start : end, count: clicks) { NSApp.postEvent(up, atStart: false) }
-        if let down = event(.leftMouseDown, start, count: 1) { NSApp.sendEvent(down) }
+        if hold > 0 {
+            // Held where it ended: what follows a held drag runs meanwhile.
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(hold))
+                if let up = event(.leftMouseUp, clicks > 1 ? start : end, count: clicks) { NSApp.postEvent(up, atStart: false) }
+            }
+        } else if let up = event(.leftMouseUp, clicks > 1 ? start : end, count: clicks) {
+            NSApp.postEvent(up, atStart: false)
+        }
         debugActions.append("select-drag \(Int(start.x)),\(Int(start.y)) → \(Int(end.x)),\(Int(end.y)) ×\(clicks)")
     }
 
@@ -1999,6 +2027,7 @@ enum DebugHooks {
         // Words selected in each conversation shown, the button over them; the passages in each field;
         // what the last passage brought back from a quote marked.
         out["quoteOffers"] = QuoteOffer.shownOffers.mapValues(\.debugState)
+        out["conversationSelection"] = SelectionView.debugStates
         out["draftQuotes"] = model.draftQuotes
         out["passageMark"] = PassageMark.debugLast
         // Where Find's last mark went (⌘F).

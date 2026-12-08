@@ -38,6 +38,9 @@ final class QuoteOffer {
     /// A view as big as the layer, flipped as SwiftUI's points: the selection's
     /// place, converted to it by AppKit, is where the button goes.
     @ObservationIgnored weak var layer: NSView?
+    /// Lets go of a selection that is no text view's own: the AppKit
+    /// list's, across its texts (`SelectionView`).
+    @ObservationIgnored var clearSelection: (() -> Void)?
 
     func hide() {
         if shown != nil { shown = nil }
@@ -47,6 +50,8 @@ final class QuoteOffer {
     func unselect() {
         source?.setAccessibilitySelectedTextRange(NSRange(location: 0, length: 0))
         source = nil
+        clearSelection?()
+        clearSelection = nil
         hide()
     }
 
@@ -282,7 +287,11 @@ struct QuoteOfferLayer: View {
                 let half = buttonSize.width / 2
                 let x = min(max(shown.around.midX, half + gap), max(half + gap, shown.room.width - half - gap))
                 let above = shown.around.minY - gap - buttonSize.height
-                let y = above >= shown.top + 4 ? above + buttonSize.height / 2 : shown.around.maxY + gap + buttonSize.height / 2
+                let under = shown.around.maxY + gap
+                // Under it when the top is too near; at the room's top, over
+                // the words, when the selection fills the room.
+                let fitsUnder = under + buttonSize.height <= shown.room.height - gap
+                let y = (above >= shown.top + 4 ? above : fitsUnder ? under : shown.top + 4) + buttonSize.height / 2
                 AskButton(agentName: agentName, size: size, surface: surface) {
                     let text = shown.text
                     offer.unselect()
@@ -567,11 +576,29 @@ struct PassageMark: NSViewRepresentable {
 
     /// SwiftUI's selectable texts under `view`.
     static func texts(in view: NSView) -> [NSView] {
-        view.subviews.flatMap { sub -> [NSView] in
-            if sub.isHidden { return [] }
-            return NSStringFromClass(type(of: sub)).contains("TextInteractionView") ? [sub] : texts(in: sub)
+        var found: [NSView] = []
+        collect(in: view, into: &found)
+        return found
+    }
+
+    private static func collect(in view: NSView, into found: inout [NSView]) {
+        for sub in view.subviews where !sub.isHidden {
+            if isText(sub) { found.append(sub) } else { collect(in: sub, into: &found) }
         }
     }
+
+    /// Whether `view` is one of SwiftUI's selectable texts. By its class,
+    /// whose name is read once: a generic class's (a host of SwiftUI's) takes
+    /// long to spell out, and a conversation holds hundreds of them.
+    static func isText(_ view: NSView) -> Bool {
+        let kind = ObjectIdentifier(type(of: view))
+        if let known = textClasses[kind] { return known }
+        let text = NSStringFromClass(type(of: view)).contains("TextInteractionView")
+        textClasses[kind] = text
+        return text
+    }
+
+    private static var textClasses: [ObjectIdentifier: Bool] = [:]
 
     /// Where `passage` is in `words`: as it is, else with spaces and line
     /// breaks left out of both (a quote comes trimmed, line by line).

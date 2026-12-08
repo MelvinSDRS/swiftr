@@ -25,6 +25,8 @@ struct AppKitList<Content: View, Geometry: Equatable>: NSViewRepresentable {
     /// The height of what floats over the rows' top (Find's bar): the
     /// first row can scroll out from under it.
     var topCover: CGFloat = 0
+    /// Words selected across the rows' texts (`SelectionView`).
+    var selection = SelectionHooks()
     /// SwiftUI's scroll position, which the list's own code sets to the
     /// end: the jump button, rows that come while at the end.
     @Binding var position: ScrollPosition
@@ -59,6 +61,7 @@ struct AppKitList<Content: View, Geometry: Equatable>: NSViewRepresentable {
             binding.wrappedValue = ScrollPosition()
             coordinator.position = binding.wrappedValue
         }
+        view.selectionView.hooks = selection
         view.update(root: root(context), roomAbove: roomAbove, topCover: topCover)
         if position != coordinator.position {
             // The first one is the end, where the view starts anyway.
@@ -110,6 +113,7 @@ final class AppKitListView: NSScrollView {
     private let clip = AppKitListClip()
     private let document = AppKitListDocument()
     private let motion = AppKitListMotion()
+    let selectionView = SelectionView()
     private var roomAbove: CGFloat = 0
     private var bottomInset: CGFloat = 0
     private var topCover: CGFloat = 0
@@ -194,6 +198,7 @@ final class AppKitListView: NSScrollView {
         roomAbove = room
         topCover = cover.rounded()
         fit()
+        selectionView.contentChanged()
     }
 
     func scrollToEnd(animated: Bool) {
@@ -261,7 +266,11 @@ final class AppKitListView: NSScrollView {
         defer { fitting = false }
         // Laid out first at its width: at none, every line of a long
         // conversation would be measured for nothing.
-        if host.superview == nil { document.addSubview(host) }
+        if host.superview == nil {
+            document.addSubview(host)
+            document.addSubview(selectionView, positioned: .above, relativeTo: host)
+            document.selection = selectionView
+        }
         let size = NSSize(width: width, height: max(ceil(contentHeight), 1))
         let inset = roomAbove > 0 ? max(0, (frame.height - roomAbove).rounded()) : 0
         guard document.frame.size != size || host.frame.size != size || inset != bottomInset || topCover != topInset else { return }
@@ -283,6 +292,8 @@ final class AppKitListView: NSScrollView {
         }
         document.setFrameSize(size)
         host.frame = document.bounds
+        selectionView.frame = document.bounds
+        selectionView.contentChanged()
         if follow { scrollToEnd(animated: false) }
         report()
     }
@@ -442,12 +453,25 @@ final class AppKitListDocument: NSView {
     /// diff, a wide table) moves the conversation, as in SwiftUI's scroll
     /// view; the box keeps those that go sideways. A trackpad gesture goes
     /// all one way, the way its first move went, even when a box comes
-    /// under the pointer halfway.
+    /// under the pointer halfway. A press over one of the rows' texts goes
+    /// to the selection across them (`SelectionView`), which then gets the
+    /// drag and the release too.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
-        guard let event = NSApp.currentEvent, event.type == .scrollWheel, let hit, hit !== self else { return hit }
-        return Self.upOrDown(event) && Self.inSidewaysBox(hit, under: self) ? self : hit
+        guard let event = NSApp.currentEvent, let hit, hit !== self else { return hit }
+        switch event.type {
+        case .scrollWheel:
+            return Self.upOrDown(event) && Self.inSidewaysBox(hit, under: self) ? self : hit
+        case .leftMouseDown, .rightMouseDown:
+            if let selection, selection.takes(hit) { return selection }
+            return hit
+        default:
+            return hit
+        }
     }
+
+    /// Over the rows, takes the presses over their texts.
+    weak var selection: SelectionView?
 
     private static var gestureUpOrDown: Bool?
     private static var lastEvent: TimeInterval = 0

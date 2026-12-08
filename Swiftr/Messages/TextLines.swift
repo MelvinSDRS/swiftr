@@ -120,6 +120,220 @@ enum TextLines {
         return lines.isEmpty ? nil : lines
     }
 
+    /// A text as its view lays it out (`TextLines.Layout`), kept while the
+    /// view keeps its size and its count of characters.
+    static func layout(of view: NSView) -> Layout? {
+        let count = view.accessibilityNumberOfCharacters()
+        guard count > 0 else { return nil }
+        let key = ObjectIdentifier(view)
+        let size = view.bounds.size
+        if let kept = laidOut[key], kept.view === view, kept.count == count, kept.size == size { return kept.layout }
+        guard let layout = Layout(view) else { return nil }
+        if laidOut.count > 600 { laidOut = laidOut.filter { $0.value.view != nil } }
+        laidOut[key] = Kept(view: view, count: count, size: size, layout: layout)
+        return layout
+    }
+
+    private final class Kept {
+        weak var view: NSView?
+        let count: Int
+        let size: CGSize
+        let layout: Layout
+
+        init(view: NSView, count: Int, size: CGSize, layout: Layout) {
+            self.view = view
+            self.count = count
+            self.size = size
+            self.layout = layout
+        }
+    }
+
+    private static var laidOut: [ObjectIdentifier: Kept] = [:]
+
+    /// A selectable text's words, where its view breaks its lines and how
+    /// far each runs, read once (`layout(of:)`). Points run from the view's
+    /// top left. On the lines the view says it breaks them on; each line
+    /// laid out alone gives where its words sit on it (see `onTheViewsLines`).
+    @MainActor final class Layout {
+        /// The words, with the fonts and spacing the view draws them in.
+        let text: NSAttributedString
+        /// Each line's words, and its place: as tall as the line with the
+        /// spacing under it, so that lines selected one after the other meet.
+        let lines: [(range: NSRange, rect: CGRect)]
+        /// The view shows fewer words than it holds (a line cut short by
+        /// "…"): where a word sits can't be told, so it goes in a selection whole.
+        let cut: Bool
+        /// The view's size: a cut text's place.
+        let size: CGSize
+        let hasLinks: Bool
+        /// Each line laid out alone, made when asked. With its text: a layout
+        /// manager doesn't keep its text storage, which keeps it.
+        private var alone: [Int: (storage: NSTextStorage, layout: NSLayoutManager, container: NSTextContainer, width: CGFloat)] = [:]
+
+        init?(_ view: NSView) {
+            let count = view.accessibilityNumberOfCharacters()
+            guard count > 0, let text = view.accessibilityAttributedString(for: NSRange(location: 0, length: count)),
+                  text.length == count
+            else { return nil }
+            let lineCount = view.accessibilityLine(for: count - 1) + 1
+            guard lineCount > 0 else { return nil }
+            var ranges: [NSRange] = []
+            for line in 0 ..< lineCount {
+                let words = view.accessibilityRange(forLine: line)
+                guard words.location != NSNotFound, NSMaxRange(words) <= count else { return nil }
+                ranges.append(words)
+            }
+            self.text = text
+            size = view.bounds.size
+            var links = false
+            text.enumerateAttribute(.link, in: NSRange(location: 0, length: count)) { value, _, stop in
+                if value != nil { links = true; stop.pointee = true }
+            }
+            hasLinks = links
+            // The lines' tops and heights: the whole text laid out at the
+            // view's width, when it breaks as many lines; else even shares.
+            let storage = NSTextStorage(attributedString: text)
+            let layout = NSLayoutManager()
+            let container = NSTextContainer(size: CGSize(width: size.width + 1, height: .greatestFiniteMagnitude))
+            container.lineFragmentPadding = 0
+            layout.addTextContainer(container)
+            storage.addLayoutManager(layout)
+            layout.ensureLayout(for: container)
+            var fragments: [CGRect] = []
+            layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { rect, _, _, _, _ in fragments.append(rect) }
+            if fragments.count == lineCount {
+                lines = zip(ranges, fragments).map { ($0, CGRect(x: $1.minX, y: $1.minY, width: 0, height: $1.height)) }
+            } else {
+                let height = size.height / CGFloat(lineCount)
+                lines = ranges.enumerated().map { ($1, CGRect(x: 0, y: CGFloat($0) * height, width: 0, height: height)) }
+            }
+            // Cut: the lines hold fewer words than the text, or a line runs
+            // wider than the view.
+            let shown = ranges.reduce(0) { $0 + $1.length }
+            cut = shown < count - 1 || (lineCount == 1 && Self.naturalWidth(text) > size.width + 2)
+        }
+
+        private static func naturalWidth(_ text: NSAttributedString) -> CGFloat {
+            text.boundingRect(with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude),
+                              options: [.usesLineFragmentOrigin]).width
+        }
+
+        /// Line `i` laid out alone.
+        private func line(_ i: Int) -> (storage: NSTextStorage, layout: NSLayoutManager, container: NSTextContainer, width: CGFloat) {
+            if let kept = alone[i] { return kept }
+            let storage = NSTextStorage(attributedString: text.attributedSubstring(from: lines[i].range))
+            let layout = NSLayoutManager()
+            let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
+            container.lineFragmentPadding = 0
+            layout.addTextContainer(container)
+            storage.addLayoutManager(layout)
+            layout.ensureLayout(for: container)
+            // Without the space or line break that ends it.
+            let words = (storage.string as NSString)
+            var end = words.length
+            while end > 0, let scalar = Unicode.Scalar(words.character(at: end - 1)), CharacterSet.whitespacesAndNewlines.contains(scalar) { end -= 1 }
+            let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: 0, length: end), actualCharacterRange: nil)
+            let width = end == 0 ? 0 : layout.boundingRect(forGlyphRange: glyphs, in: container).maxX
+            let made = (storage, layout, container, width)
+            alone[i] = made
+            return made
+        }
+
+        /// Where the caret before character `offset` of line `i` sits, from the line's start.
+        private func x(_ offset: Int, onLine i: Int) -> CGFloat {
+            let words = lines[i].range
+            let made = line(i)
+            let inLine = offset - words.location
+            guard inLine > 0 else { return 0 }
+            guard inLine < words.length else { return made.width }
+            let glyph = made.layout.glyphIndexForCharacter(at: inLine)
+            return min(made.layout.location(forGlyphAt: glyph).x + made.layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil).minX, made.width)
+        }
+
+        /// The line at `y`, the nearest one above or below the text.
+        private func lineIndex(at y: CGFloat) -> Int {
+            lines.firstIndex { y < $0.rect.maxY } ?? lines.count - 1
+        }
+
+        /// The caret's place nearest `point` (from the view's top left):
+        /// before the character whose first half holds it.
+        func offset(at point: CGPoint) -> Int {
+            if cut { return point.x < size.width / 2 ? 0 : text.length }
+            let i = lineIndex(at: point.y)
+            let words = lines[i].range
+            // A line's end is before the space or line break that ends it.
+            var end = NSMaxRange(words)
+            let all = text.string as NSString
+            while end > words.location, let scalar = Unicode.Scalar(all.character(at: end - 1)),
+                  CharacterSet.newlines.contains(scalar) { end -= 1 }
+            let made = line(i)
+            let x = point.x - lines[i].rect.minX
+            if x <= 0 { return words.location }
+            if x >= made.width { return i == lines.count - 1 ? text.length : end }
+            var fraction: CGFloat = 0
+            let at = made.layout.characterIndex(for: CGPoint(x: x, y: 1), in: made.container,
+                                                fractionOfDistanceBetweenInsertionPoints: &fraction)
+            return min(end, words.location + at + (fraction > 0.5 ? 1 : 0))
+        }
+
+        /// The character drawn under `point`, if any (a link's click).
+        func character(at point: CGPoint) -> Int? {
+            guard !cut else { return nil }
+            let i = lineIndex(at: point.y)
+            guard point.y >= lines[i].rect.minY, point.y < lines[i].rect.maxY else { return nil }
+            let made = line(i)
+            let x = point.x - lines[i].rect.minX
+            guard x >= 0, x < made.width else { return nil }
+            var fraction: CGFloat = 0
+            let at = made.layout.characterIndex(for: CGPoint(x: x, y: 1), in: made.container,
+                                                fractionOfDistanceBetweenInsertionPoints: &fraction)
+            return lines[i].range.location + at
+        }
+
+        /// The link drawn under `point`, if any.
+        func link(at point: CGPoint) -> URL? {
+            guard hasLinks, let at = character(at: point), at < text.length else { return nil }
+            switch text.attribute(.link, at: at, effectiveRange: nil) {
+            case let url as URL: return url
+            case let string as String: return URL(string: string)
+            default: return nil
+            }
+        }
+
+        /// The places of `range`'s words, a rect per line, from the view's top
+        /// left. A line the selection runs past goes on to the view's right
+        /// edge, as a text view shows it: its last one too when the
+        /// selection `continues` in the next text.
+        func rects(of range: NSRange, continues: Bool = false) -> [CGRect] {
+            guard range.length > 0 else { return [] }
+            if cut { return [CGRect(origin: .zero, size: size)] }
+            var rects: [CGRect] = []
+            for (i, line) in lines.enumerated() {
+                let part = NSIntersectionRange(range, line.range)
+                guard part.length > 0 else { continue }
+                let x0 = x(part.location, onLine: i)
+                var x1 = max(x0, x(NSMaxRange(part), onLine: i))
+                if NSMaxRange(range) >= NSMaxRange(line.range), i < lines.count - 1 || continues {
+                    x1 = max(x1, size.width - line.rect.minX)
+                }
+                guard x1 > x0 else { continue }
+                rects.append(CGRect(x: line.rect.minX + x0, y: line.rect.minY, width: x1 - x0, height: line.rect.height))
+            }
+            return rects
+        }
+    }
+
+    /// Top-left rects of `view`'s text in its own points.
+    static func toView(_ rects: [CGRect], _ view: NSView) -> [CGRect] {
+        rects.compactMap { inView($0, view) }
+    }
+
+    /// A point of the view in points from its text's top left.
+    static func fromView(_ point: CGPoint, _ view: NSView) -> CGPoint {
+        let b = view.bounds
+        return CGPoint(x: point.x - b.minX, y: view.isFlipped ? point.y - b.minY : b.maxY - point.y)
+    }
+
     /// A rect from the top left of the view's text, in the view's points.
     private static func inView(_ rect: CGRect, _ view: NSView) -> CGRect? {
         let b = view.bounds

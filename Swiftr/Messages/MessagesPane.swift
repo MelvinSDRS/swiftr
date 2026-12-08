@@ -117,6 +117,8 @@ private struct MessageList: View {
     let status: AgentStatus?
     let size: Double
     let folder: String
+    /// The rows in AppKit's scroll view (`AppKitList`), unless set off.
+    @AppStorage("messagesAppKitList") private var appKitList = true
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var atBottom = true
     /// How many of the last rows are drawn; older ones come in as the top nears.
@@ -206,18 +208,7 @@ private struct MessageList: View {
 
     /// The rows, following the end, with a button to jump back to it.
     private var scroller: some View {
-        ScrollView {
-            content
-        }
-        .scrollPosition($position)
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .defaultScrollAnchor(.bottom, for: .alignment)
-        // At the end, stay there when rows come or the list shrinks (a
-        // question from Claude); further up, keep what is being read in place.
-        .defaultScrollAnchor(atBottom ? .bottom : .top, for: .sizeChanges)
-        // The rows fade out under the field's glass rather than stop at a line.
-        .scrollEdgeEffectStyle(.soft, for: .bottom)
-        .onScrollGeometryChange(for: ListGeometry.self, of: Self.geometry, action: geometryChanged)
+        list
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         // "Ask Claude" over words selected in the rows.
         .overlay(alignment: .topLeading) {
@@ -242,6 +233,34 @@ private struct MessageList: View {
             }
         }
         .animation(.snappy(duration: 0.2), value: atBottom)
+    }
+
+    /// The rows in AppKit's scroll view, or in SwiftUI's with `messagesAppKitList` off.
+    @ViewBuilder private var list: some View {
+        if appKitList {
+            // The room above what floats at the bottom; the list itself runs under it.
+            GeometryReader { room in
+                AppKitList(content: content, roomAbove: room.size.height, position: $position,
+                           geometry: Self.geometry, changed: geometryChanged)
+                    .overlay(alignment: .bottom) {
+                        AppKitListShade(height: room.safeAreaInsets.bottom, surface: Color(nsColor: model.prefs.theme.backgroundColor))
+                    }
+                    .ignoresSafeArea(.container, edges: .bottom)
+            }
+        } else {
+            ScrollView {
+                content
+            }
+            .scrollPosition($position)
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.bottom, for: .alignment)
+            // At the end, stay there when rows come or the list shrinks (a
+            // question from Claude); further up, keep what is being read in place.
+            .defaultScrollAnchor(atBottom ? .bottom : .top, for: .sizeChanges)
+            // The rows fade out under the field's glass rather than stop at a line.
+            .scrollEdgeEffectStyle(.soft, for: .bottom)
+            .onScrollGeometryChange(for: ListGeometry.self, of: Self.geometry, action: geometryChanged)
+        }
     }
 
     /// The rows drawn, each finished turn folded under how long it took, as

@@ -1302,6 +1302,7 @@ struct ScreenQuestionCard: View {
     }
 
     /// AskUserQuestion's review: each question with its answer, to submit.
+    /// Claude Code 2.1.339 names each by its header: `Color:  Blue`.
     private var reviewPairs: [(question: String, answer: String)] {
         var out: [(question: String, answer: String)] = []
         for line in prompt.context + prompt.question {
@@ -1311,6 +1312,12 @@ struct ScreenQuestionCard: View {
             } else if t.hasPrefix("→"), !out.isEmpty {
                 out[out.count - 1].answer = String(t.dropFirst()).trimmingCharacters(in: .whitespaces)
             }
+        }
+        guard out.isEmpty else { return out }
+        for line in prompt.questionText.split(separator: "\n") {
+            guard let colon = line.range(of: ":  ") else { continue }
+            let answer = line[colon.upperBound...].trimmingCharacters(in: .whitespaces)
+            out.append((String(line[..<colon.lowerBound]), answer.hasPrefix("Not answered") ? "" : answer))
         }
         return out
     }

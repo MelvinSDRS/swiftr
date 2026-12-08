@@ -793,7 +793,8 @@ extension TranscriptFeed {
 
     /// Brings Claude's screen to question `i` (its tab) from wherever the
     /// person left it in the terminal: ← and →, from off the field for
-    /// one's own words (it takes those keys). The question's prompt; nil
+    /// one's own words (it takes those keys) and off a multi-select's
+    /// `Next` under it (where they do nothing). The question's prompt; nil
     /// when it doesn't show.
     private func showQuestion(_ i: Int, of questions: [AskQuestion]) async throws -> ScreenPrompt? {
         for _ in 0 ..< 3 {
@@ -802,8 +803,11 @@ extension TranscriptFeed {
             if p.previews {
                 // In the notes, or on `Chat about this`, ← → do nothing.
                 _ = try await onOptions(p)
-            } else if at < questions.count, p.options.first(where: \.focused)?.number == questions[at].typeNumber {
-                try await pressAndSettle(["up"])
+            } else if at < questions.count {
+                if p.submitFocused { try await pressAndSettle(["up"]) }
+                if p.submitFocused || p.options.first(where: \.focused)?.number == questions[at].typeNumber {
+                    try await pressAndSettle(["up"])
+                }
             }
             try await press(Array(repeating: i > at ? "right" : "left", count: abs(i - at)))
             if let found = try await waitPrompt(2, until: { $0?.questionIndex(in: questions) == i }), let p = found { return p }

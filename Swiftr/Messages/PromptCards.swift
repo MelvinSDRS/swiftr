@@ -226,8 +226,8 @@ private struct QuestionCard: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            // OpenCode has no "Chat about this".
-            if !feed.isOpenCode {
+            // OpenCode has no "Chat about this", nor Claude Code since 2.1.339.
+            if !feed.isOpenCode, feed.prompt.map({ $0.tabs.isEmpty || $0.chatOption != nil }) ?? true {
                 Button("Chat About This") {
                     let q = questions[shownIndex]
                     Task { try? await feed.chatInstead(q) }

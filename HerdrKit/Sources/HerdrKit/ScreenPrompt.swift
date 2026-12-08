@@ -283,9 +283,12 @@ public struct ScreenPrompt: Sendable, Equatable {
     }
 
     /// AskUserQuestion's last step: the answers, to submit or cancel.
+    /// Claude Code 2.1.339 gives it no title: the answers (`Color:  Blue`),
+    /// then these two options alone.
     public var isReview: Bool {
         (context + question).contains { $0.trimmingCharacters(in: .whitespaces) == "Review your answers" }
             || question.contains { $0.contains("Ready to submit your answers?") }
+            || options.map(\.label) == ["Submit answers", "Cancel"]
     }
 
     /// Options with check boxes: several may be chosen.
@@ -296,7 +299,9 @@ public struct ScreenPrompt: Sendable, Equatable {
 
     /// The question's text, without its tab bar.
     public var questionText: String {
-        question.filter { Self.tabs(in: $0) == nil }.map { $0.trimmingCharacters(in: .whitespaces) }
+        var lines = question
+        if let first = lines.first, Self.askTabs(in: first) != nil { lines.removeFirst() }
+        return lines.filter { Self.tabs(in: $0) == nil }.map { $0.trimmingCharacters(in: .whitespaces) }
             .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -333,6 +338,8 @@ public struct ScreenPrompt: Sendable, Equatable {
         var i = last
         var submitLine = false
         var submitCursor = false
+        // Where a `Submit` line sits in `detail`, under the option coming next.
+        var submitAt: Int?
         while i >= 0 {
             let line = lines[i]
             // Over the first option in sight: the question, left of the numbers.
@@ -349,10 +356,11 @@ public struct ScreenPrompt: Sendable, Equatable {
                 label = name
                 if !aside.isEmpty { detail.append(aside) }
                 // Multi-select: the `Submit` line under the last box.
-                if let s = detail.firstIndex(of: "Submit"), checked != nil {
+                if let s = submitAt, checked != nil {
                     detail.remove(at: s)
                     submitLine = true
                 }
+                submitAt = nil
                 options.insert(Option(number: o.number, label: label, detail: detail.reversed().joined(separator: "\n"), focused: o.focused, checked: checked), at: 0)
                 detail = []
                 first = i
@@ -368,11 +376,10 @@ public struct ScreenPrompt: Sendable, Equatable {
                 else { return nil }
             } else if !line.trimmingCharacters(in: .whitespaces).isEmpty {
                 if isSubmitLine(line) {
-                    detail.append("Submit")
+                    submitAt = detail.count
                     if line.contains("❯") { submitCursor = true }
-                } else {
-                    detail.append(line.trimmingCharacters(in: .whitespaces))
                 }
+                detail.append(line.trimmingCharacters(in: .whitespaces))
                 // Descriptions are short; a long run of text isn't one.
                 if detail.count > 8, !longDetails { return nil }
             }
@@ -390,6 +397,14 @@ public struct ScreenPrompt: Sendable, Equatable {
             let line = lines[below]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty || isRule(line) { break }
+            // Claude Code 2.1.339 draws no `Chat about this` under a multi-select
+            // question: its `Next` (`Submit` when alone) comes right under the boxes.
+            if options.last?.checked != nil, isSubmitLine(line) {
+                submitLine = true
+                submitCursor = line.contains("❯")
+                below += 1
+                break
+            }
             guard indent(line) > lastOption.column else { break }
             lastDetail.append(trimmed)
             below += 1
@@ -591,6 +606,8 @@ public struct ScreenPrompt: Sendable, Equatable {
         question = unindented(question)
         var tabs: [Tab] = []
         if let bar = question.lazy.compactMap({ Self.tabs(in: $0) }).first { tabs = bar }
+        // Claude Code 2.1.339's bar: the first line under the rule, only.
+        if tabs.isEmpty, let first = question.first, let bar = askTabs(in: first) { tabs = bar }
         // Above a dashed rule: the sections of the same box, up to its top.
         var context: [String] = []
         if j >= 0, isDashed(lines[j]) {
@@ -655,6 +672,31 @@ public struct ScreenPrompt: Sendable, Equatable {
         return tabs.isEmpty ? nil : tabs
     }
 
+    /// Claude Code 2.1.339's tabs, the line right under the question's
+    /// rule: `Ask  Color ✔   Pets   Submit`, each title padded by a space
+    /// (the open one in reverse video), ✔ once answered; a lone question's
+    /// `Ask · Lunch`. Any other line is no bar: a question may start with
+    /// "Ask" too.
+    public static func askTabs(in line: String) -> [Tab]? {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        func tab(_ part: String, last: Bool) -> Tab {
+            var title = part.trimmingCharacters(in: .whitespaces)
+            let answered = title.hasSuffix(" ✔")
+            if answered { title = String(title.dropLast(2)).trimmingCharacters(in: .whitespaces) }
+            return Tab(title: title, answered: answered, isSubmit: last && title == "Submit")
+        }
+        if t.hasPrefix("Ask · ") {
+            let title = String(t.dropFirst(6))
+            guard !title.trimmingCharacters(in: .whitespaces).isEmpty, !title.contains("  ") else { return nil }
+            return [tab(title, last: false)]
+        }
+        guard t.hasPrefix("Ask  ") else { return nil }
+        let parts = t.dropFirst(3).components(separatedBy: "  ").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard parts.count >= 2 else { return nil }
+        let tabs = parts.enumerated().map { tab($0.element, last: $0.offset == parts.count - 1) }
+        return tabs.last?.isSubmit == true ? tabs : nil
+    }
+
     /// `[ ] Cat` / `[✔] Cat`: the box's state, and the label without it.
     private static func checkbox(_ label: inout String) -> Bool? {
         for (box, checked) in [("[ ] ", false), ("[✔] ", true), ("[✓] ", true), ("[x] ", true), ("[X] ", true), ("[×] ", true)] where label.hasPrefix(box) {
@@ -669,11 +711,13 @@ public struct ScreenPrompt: Sendable, Equatable {
         line.prefix { $0 == " " }.count
     }
 
-    /// A multi-select question's `Submit` line, the cursor on it or not.
+    /// A multi-select question's `Submit` line (Claude Code 2.1.339: `Next`
+    /// when another question follows), the cursor on it or not.
     static func isSubmitLine(_ line: String) -> Bool {
         var t = Substring(line.trimmingCharacters(in: .whitespaces))
         if let f = t.first, "❯›>".contains(f) { t = t.dropFirst() }
-        return t.trimmingCharacters(in: .whitespaces) == "Submit"
+        let word = t.trimmingCharacters(in: .whitespaces)
+        return word == "Submit" || word == "Next"
     }
 
 

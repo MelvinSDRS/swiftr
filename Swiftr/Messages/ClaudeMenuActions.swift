@@ -879,12 +879,14 @@ extension ScreenPrompt {
     }
 
     /// AskUserQuestion's row for one's own words (`Type something.`, or the
-    /// words typed there): right over `Chat about this`. None beside
+    /// words typed there): right over `Chat about this`; the last option
+    /// since Claude Code 2.1.339, which has no such row. None beside
     /// previews, where they go in as notes.
     var ownWordsOption: Option? {
         if previews { return nil }
         if let chat = chatOption { return options.first { $0.number == chat.number - 1 } }
-        return options.first { ["type something", "type something."].contains($0.label.lowercased()) }
+        if let own = options.first(where: { Self.ownWordsPlaceholders.contains($0.label.lowercased()) }) { return own }
+        return !tabs.isEmpty && !isReview ? options.last : nil
     }
 
     /// The question Claude's screen asks, as its call would give it: its

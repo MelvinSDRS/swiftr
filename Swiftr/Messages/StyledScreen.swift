@@ -127,6 +127,22 @@ struct StyledScreen {
             let marks = chars.indices.filter { "☐☒✔".contains(chars[$0]) }
             if let open = marks.firstIndex(where: { row.bg[$0] != .defaultColor }) { return open }
         }
+        // Claude Code 2.1.339: `Ask  Color ✔   Pets   Submit`, the open
+        // tab's title in reverse video.
+        for row in rows {
+            guard let tabs = ScreenPrompt.askTabs(in: row.text), tabs.count > 1 else { continue }
+            let chars = Array(row.text)
+            guard chars.count == row.inverse.count, let ask = row.text.range(of: "Ask") else { continue }
+            var from = row.text.distance(from: row.text.startIndex, to: ask.upperBound)
+            for (index, tab) in tabs.enumerated() {
+                let title = Array(tab.title)
+                guard let start = (from ... max(from, chars.count - title.count)).first(where: { Array(chars[$0 ..< min($0 + title.count, chars.count)]) == title })
+                else { break }
+                let end = start + title.count
+                if (start ..< end).contains(where: { row.inverse[$0] || row.bg[$0] != .defaultColor }) { return index }
+                from = end
+            }
+        }
         return nil
     }
 

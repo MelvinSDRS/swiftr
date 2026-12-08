@@ -212,6 +212,11 @@ extension ScreenPrompt {
         s.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).joined(separator: " ")
     }
 
+    /// What the row for one's own words says before any are typed there
+    /// (lowercased): Claude Code's (`Type something else` since 2.1.339),
+    /// OpenCode's.
+    public static let ownWordsPlaceholders: Set<String> = ["type something", "type something.", "type something else", "type your own answer"]
+
     /// What Claude's (or OpenCode's) screen shows answered to `q`, the
     /// question it asks now: a single choice comes back marked (`2. Blue ✔`,
     /// OpenCode `2. Blue ✓`), boxes show checked (`[✔] Dog`, `[✓] Dog`), and
@@ -235,7 +240,7 @@ extension ScreenPrompt {
             if marked { label = String(label.dropLast()).trimmingCharacters(in: .whitespaces) }
             let chosen = q.multiSelect ? option.checked == true : marked
             if option.number == q.typeNumber {
-                let typed = !["type something", "type something.", "type your own answer"].contains(label.lowercased())
+                let typed = !Self.ownWordsPlaceholders.contains(label.lowercased())
                 if typed, chosen || !q.multiSelect { answer.other = label }
             } else if chosen, q.options.indices.contains(option.number - 1) {
                 answer.chosen.append(q.options[option.number - 1].label)

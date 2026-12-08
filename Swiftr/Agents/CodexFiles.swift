@@ -10,30 +10,32 @@ nonisolated enum CodexFiles {
             ?? FileManager.default.homeDirectoryForCurrentUser.appending(path: ".codex")
     }
 
-    /// The session file of the Codex running as `pid` in `cwd`: the one it
-    /// holds open (`codex --no-daemon` writes its own), else the newest
-    /// written since it started for that folder (a shared Codex server writes
-    /// them for it).
-    static func session(pid: Int, cwd: String) -> String? {
+    /// The session file the Codex process holds open. Only try the folder
+    /// when a shared Codex server may be writing the file for this process.
+    static func session(pid: Int, cwd: String, allowDirectoryFallback: Bool) -> String? {
         let open = openRollouts(pid: pid).filter { !isSubagent(URL(filePath: $0)) }
         // Started last: a new chat (/new) after the first.
         if let newest = open.max(by: { ($0 as NSString).lastPathComponent < ($1 as NSString).lastPathComponent }) { return newest }
+        guard allowDirectoryFallback else { return nil }
         return newestRollout(cwd: cwd, since: startTime(pid: pid))
     }
 
     /// A shell line that prints the session file of the Codex running as
-    /// `pid` on another machine, found as `session(pid:cwd:)` finds it here:
-    /// the newest it holds open (`/proc`, else `lsof`), else the newest for
-    /// `cwd` written since it started. Sub-agents' threads aside.
-    static func remoteLookup(pid: Int, cwd: String) -> String {
+    /// `pid` on another machine: the newest it holds open (`/proc`, else
+    /// `lsof`), with the same fallback as the local lookup.
+    static func remoteLookup(pid: Int, cwd: String, allowDirectoryFallback: Bool) -> String {
         // The folder as the file's first line writes it, in single quotes.
         let json = cwd.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         let key = "'" + "\"cwd\":\"\(json)\"".replacingOccurrences(of: "'", with: "'\\''") + "'"
-        return #"""
-        P=\#(pid); K=\#(key); H="${CODEX_HOME:-$HOME/.codex}"
+        let own = #"""
+        P=\#(pid)
         own() { while IFS= read -r f; do case "$f" in */sessions/*/rollout-*.jsonl) head -c 4096 "$f" 2>/dev/null | grep -q '"source":{"subagent"' || printf '%s\n' "$f";; esac; done; }
         O=$(if [ -d /proc/$P/fd ]; then for f in /proc/$P/fd/*; do readlink "$f"; done 2>/dev/null; else lsof -p $P -Fn 2>/dev/null | sed -n 's/^n//p'; fi | own | sort -u | tail -n 1)
         if [ -n "$O" ]; then printf '%s\n' "$O"; exit 0; fi
+        """#
+        guard allowDirectoryFallback else { return own }
+        return own + "\n" + #"""
+        K=\#(key); H="${CODEX_HOME:-$HOME/.codex}"
         E=$(ps -o etimes= -p $P 2>/dev/null | tr -d ' ')
         [ -n "$E" ] || E=$(ps -o etime= -p $P 2>/dev/null | awk '{d=0; t=$1; if (index(t, "-")) { split(t, x, "-"); d=x[1]; t=x[2] } n=split(t, a, ":"); s=0; for (i=1; i<=n; i++) s=s*60+a[i]; print d*86400+s}')
         case "$E" in ''|*[!0-9]*) exit 0;; esac

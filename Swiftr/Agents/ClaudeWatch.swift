@@ -179,7 +179,7 @@ final class ClaudeWatch {
             let shown = await Task.detached(priority: .utility) { shownSession(pid: pid, argv: argv, title: title) }.value
             return (shown?.id, shown?.name, shown?.job)
         case .codex:
-            return (await TranscriptFeed.findCodexSession(pid: pid, cwd: cwd, machine: machine, connection: c)?.id, nil, nil)
+            return (await TranscriptFeed.findCodexSession(pid: pid, argv: argv, cwd: cwd, machine: machine, connection: c)?.id, nil, nil)
         case .opencode:
             if let machine {
                 return (await TranscriptFeed.findRemoteOpenCodeSession(pid: pid, argv: argv, cwd: cwd, machine: machine, connection: c).session?.id, nil, nil)

@@ -499,7 +499,7 @@ final class TranscriptFeed {
         sessionCheckedAt = Date()
         var lookup: ClaudeSession?
         if m.isCodex {
-            lookup = await Self.findCodexSession(pid: fg.pid, cwd: fg.cwd, machine: m.machine, connection: model.connection)
+            lookup = await Self.findCodexSession(pid: fg.pid, argv: fg.argv, cwd: fg.cwd, machine: m.machine, connection: model.connection)
         } else if m.isOpenCode, let machine = m.machine {
             let found = await Self.findRemoteOpenCodeSession(pid: fg.pid, argv: fg.argv, cwd: fg.cwd, machine: machine, connection: model.connection)
             if unavailable != found.problem { unavailable = found.problem }
@@ -577,10 +577,14 @@ final class TranscriptFeed {
     }
 
     /// The session file a Codex writes, on this Mac or on `machine`.
-    nonisolated static func findCodexSession(pid: Int, cwd: String, machine: String?, connection: CoreConnection?) async -> ClaudeSession? {
+    nonisolated static func findCodexSession(pid: Int, argv: [String], cwd: String, machine: String?, connection: CoreConnection?) async -> ClaudeSession? {
+        // Start an Agent uses --no-daemon. A fresh Codex owns no rollout
+        // until its first message, even if another Codex in that folder does.
+        let allowDirectoryFallback = !argv.contains("--no-daemon")
         if let machine {
+            let line = CodexFiles.remoteLookup(pid: pid, cwd: cwd, allowDirectoryFallback: allowDirectoryFallback)
             guard let c = connection,
-                  let r = try? await c.call("machine.exec", ["on": .string(machine), "line": .string(CodexFiles.remoteLookup(pid: pid, cwd: cwd)), "timeout": 10]),
+                  let r = try? await c.call("machine.exec", ["on": .string(machine), "line": .string(line), "timeout": 10]),
                   let out = r["stdout"]?.string.flatMap({ Data(base64Encoded: $0) }),
                   case let path = String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines),
                   CodexFiles.isRollout(path)
@@ -588,7 +592,7 @@ final class TranscriptFeed {
             return ClaudeSession(id: CodexFiles.threadID(path), pid: pid, machine: machine, path: path, format: .codex)
         }
         return await Task.detached(priority: .userInitiated) { () -> ClaudeSession? in
-            guard let path = CodexFiles.session(pid: pid, cwd: cwd) else { return nil }
+            guard let path = CodexFiles.session(pid: pid, cwd: cwd, allowDirectoryFallback: allowDirectoryFallback) else { return nil }
             return ClaudeSession(id: CodexFiles.threadID(path), pid: pid, machine: nil, path: path, format: .codex)
         }.value
     }

@@ -248,14 +248,14 @@ private struct QuestionCard: View {
             }
             if !reviews || reviewing {
                 Button(reviews ? "Submit Answers" : "Submit", action: submit)
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
                     .disabled(!complete || feed.acting)
                     .help(complete ? "Send the answers (↩)" : "Answer every question first")
             } else if answered(at: page) {
                 Button { go(to: page + 1) } label: {
                     nextLabel
                 }
-                .buttonStyle(.glassProminent)
+                .buttonStyle(.borderedProminent)
                 .help("On to the next step (↩)")
             } else {
                 Button { go(to: page + 1) } label: {
@@ -264,7 +264,7 @@ private struct QuestionCard: View {
                 .help("On to the next step without an answer here (→)")
             }
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.bordered)
         .controlSize(.regular)
         .font(.system(size: size * 0.9))
     }
@@ -915,18 +915,18 @@ private struct ChoiceCard: View {
                     // keeps them and shows the next question.
                     if gemini, p.hasSubmitLine {
                         Button("Done") { Task { try? await feed.doneGemini() } }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.bordered)
                             .disabled(feed.acting)
                             .help(p.tabs.count > 1 ? "Gemini's Done: keeps these answers, then the next question" : "Gemini's Done: sends the answers ticked")
                     } else if gemini, p.options.contains(where: { $0.checked != nil }), p.tabs.count > 1 {
                         // `Done` out of sight: they go with the next question (→).
                         Button("Next Question") { Task { try? await feed.nextGeminiQuestion() } }
-                            .buttonStyle(.glass)
+                            .buttonStyle(.bordered)
                             .disabled(feed.acting)
                             .help("→ on Gemini's screen")
                     }
                     Button(p.options.isEmpty && !p.takesText ? "Close" : "Cancel") { Task { await feed.escape() } }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.bordered)
                         .help("Esc on \(feed.agentName)'s screen")
                 }
             } else {
@@ -1184,7 +1184,7 @@ struct CodexRewindCard: View {
             HStack {
                 Spacer()
                 Button("Cancel") { Task { await feed.closeCodexBacktrack() } }
-                    .buttonStyle(.glass)
+                    .buttonStyle(.bordered)
                     .help("Esc on Codex's screen")
             }
             ActionProblem(feed: feed, size: size)
@@ -1217,9 +1217,9 @@ struct CodexRewindCard: View {
 
 // MARK: - Pieces
 
-/// A card over the field: Liquid Glass, as round as the Codex app's
-/// cards; a faint tint in the card's color says what kind it is. In a
-/// popover, whose own glass is the card's.
+/// A card over the field: a solid surface, as round as the Codex app's
+/// cards; a faint line in the card's color says what kind it is. In a
+/// popover, whose own surface is the card's.
 struct CardFrame<Content: View>: View {
     let tint: Color
     @ViewBuilder let content: Content
@@ -1235,7 +1235,7 @@ struct CardFrame<Content: View>: View {
             card
         } else {
             card
-                .paneGlass(.regular.tint(tint.opacity(0.12)), in: .rect(cornerRadius: 22))
+                .paneSurface(in: .rect(cornerRadius: 22), edge: tint)
                 .padding(.horizontal, 16)
                 .padding(.top, 6)
         }
@@ -1519,7 +1519,7 @@ struct CommandOutputCard: View {
                 HStack {
                     Spacer()
                     Button("Close") { feed.closeCommandOutput() }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.bordered)
                 }
             }
         }

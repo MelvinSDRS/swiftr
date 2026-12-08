@@ -152,6 +152,8 @@ extension TranscriptFeed {
 }
 
 /// A small menu in the field: its words, soft until the pointer is on it.
+/// Its items show in a popover on the field's solid surface, not in a
+/// Mac menu, which macOS draws as glass.
 private struct Chip<Items: View>: View {
     let symbol: String?
     let text: String
@@ -162,19 +164,99 @@ private struct Chip<Items: View>: View {
     var detail: String?
     @ViewBuilder let items: Items
     @State private var hovering = false
+    @State private var shown = false
 
     var body: some View {
-        Menu {
-            items
+        Button {
+            shown.toggle()
         } label: {
-            ChipLabel(symbol: symbol, text: text, tint: tint, strong: strong, chevron: chevron, detail: detail, lit: hovering)
+            ChipLabel(symbol: symbol, text: text, tint: tint, strong: strong, chevron: chevron, detail: detail, lit: hovering || shown)
         }
-        .menuStyle(.button)
         .buttonStyle(.plain)
-        .menuIndicator(.hidden)
         .fixedSize()
         .onHover { hovering = $0 }
         .help(help)
+        .popover(isPresented: $shown, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 0) {
+                items
+            }
+            .buttonStyle(ChipMenuRow())
+            .labelStyle(ChipMenuLabel())
+            .font(.system(size: 13))
+            .padding(5)
+            .frame(minWidth: 160, alignment: .leading)
+            .fixedSize()
+            .popoverSurface()
+        }
+    }
+}
+
+/// A line of a chip's menu: the accent under the pointer, as a Mac menu's;
+/// a click closes the menu, then does what it says.
+private struct ChipMenuRow: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Row(configuration: configuration)
+    }
+
+    private struct Row: View {
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.dismiss) private var dismiss
+        let configuration: Configuration
+        @State private var hovering = false
+
+        var body: some View {
+            let lit = hovering && enabled
+            Button {
+                dismiss()
+                configuration.trigger()
+            } label: {
+                configuration.label
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .foregroundStyle(lit ? AnyShapeStyle(.white) : enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+                    .background(lit ? Color.accentColor : .clear, in: .rect(cornerRadius: 6))
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering = $0 }
+        }
+    }
+}
+
+/// A chip menu's icon in a column of its own, so the words line up.
+private struct ChipMenuLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) {
+            configuration.icon
+                .frame(width: 16)
+            configuration.title
+        }
+    }
+}
+
+/// Words in a chip's menu, not a choice: softer, wrapped.
+private struct ChipMenuNote: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: 260, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+    }
+}
+
+/// A line between a chip menu's groups.
+private struct ChipMenuDivider: View {
+    var body: some View {
+        Divider().padding(.horizontal, 8).padding(.vertical, 4)
     }
 }
 
@@ -267,6 +349,7 @@ private struct MenuChip: View {
             .environment(\.cardInPopover, true)
             // The effort card is a stair and two buttons: narrower.
             .frame(width: size * (kind == .effort ? 26 : 32))
+            .popoverSurface()
         }
         // The pane shows its terminal: Claude's menu is there to see.
         .onChange(of: feed.paneShowsMessages) { _, shown in
@@ -338,6 +421,7 @@ private struct ModeChip: View {
         .help(m.about.isEmpty ? "Mode" : "\(m.name): \(m.about)")
         .popover(isPresented: $shown, arrowEdge: .top) {
             ModeCard(feed: feed, mode: mode, idle: idle, size: size)
+                .popoverSurface()
         }
     }
 }
@@ -806,6 +890,7 @@ private struct GoalChip: View {
             }
             .padding(14)
             .frame(width: 380)
+            .popoverSurface()
         }
     }
 }
@@ -838,15 +923,15 @@ private struct CodexChips: View {
     @ViewBuilder private var leading: some View {
         if facts.collaborationMode == "plan" {
             Chip(symbol: "list.bullet.clipboard", text: "Plan", help: "Plan mode: Codex plans before it changes anything", tint: .purple) {
-                Text("Codex leaves Plan mode when you accept its plan.")
+                ChipMenuNote("Codex leaves Plan mode when you accept its plan.")
             }
         }
         if let p = Self.permissions(facts) {
             Chip(symbol: p.symbol, text: p.name, help: "Permissions: \(p.detail)", tint: p.tint) {
                 Button("Choose…") { run(feed, "/permissions") }
                     .disabled(!idle)
-                Divider()
-                Text(p.detail)
+                ChipMenuDivider()
+                ChipMenuNote(p.detail)
             }
         }
         if let (left, help) = context {
@@ -945,8 +1030,8 @@ private struct OpenCodeChips: View {
                     .disabled(blocked)
                 Button("Choose…") { run(feed, "/agents") }
                     .disabled(!idle)
-                Divider()
-                Text(Self.about(agent))
+                ChipMenuDivider()
+                ChipMenuNote(Self.about(agent))
             }
         }
         if let (left, help) = ContextChip.left(facts, feed: feed) {
@@ -1001,8 +1086,8 @@ private struct GeminiChips: View {
                 Button("Usage by Model") { run(feed, "/stats model") }
                     .disabled(!idle)
                 if let used {
-                    Divider()
-                    Text("Last reply: \(used)")
+                    ChipMenuDivider()
+                    ChipMenuNote("Last reply: \(used)")
                 }
             }
         }
@@ -1020,8 +1105,8 @@ private struct GeminiChips: View {
                 }
                 .disabled(feed.acting || blocked)
             }
-            Divider()
-            Text(shown.about)
+            ChipMenuDivider()
+            ChipMenuNote(shown.about)
         }
         if let (left, help) = ContextChip.left(facts, feed: feed) {
             let percent = Int((left * 100).rounded())
@@ -1159,6 +1244,7 @@ private struct BackgroundChip: View {
         .accessibilityLabel("\(tasks.count) in background: \(BackgroundList.counts(tasks))")
         .popover(isPresented: $shown, arrowEdge: .top) {
             BackgroundList(feed: feed, tasks: tasks, idle: idle, size: size) { shown = false }
+                .popoverSurface()
         }
     }
 
@@ -1444,6 +1530,7 @@ private struct QuitButton: View {
             }
             .padding(14)
             .frame(width: size * 22)
+            .popoverSurface()
         }
     }
 }
@@ -1486,6 +1573,7 @@ private struct KeysButton: View {
             }
             .padding(14)
             .fixedSize()
+            .popoverSurface()
         }
     }
 

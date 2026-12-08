@@ -8,6 +8,8 @@ struct MessagesPane: View {
     @Environment(AppModel.self) private var model
     /// Settings › Show diffs expanded.
     @AppStorage("messagesExpandDiffs") private var expandsDiffs = false
+    /// On trial: no glass in the pane (`noGlass`).
+    @AppStorage("messagesNoGlass") private var noGlass = false
     let address: String
     let paneID: String
     let context: PaneContext
@@ -20,13 +22,14 @@ struct MessagesPane: View {
         let folder = record?.currentFolder ?? ""
         MessageList(feed: feed, status: status, size: size, folder: folder)
             // The conversation runs on under what Claude asks and the field,
-            // which float on it as glass.
+            // which float on it.
             .safeAreaBar(edge: .bottom, spacing: 0) {
                 PaneBottom(feed: feed, address: address, paneID: paneID, context: context, status: status, size: size, folder: folder)
             }
             .background(Color(nsColor: model.prefs.theme.backgroundColor))
             .environment(\.colorScheme, model.prefs.theme.isDark ? .dark : .light)
             .environment(\.themeAccent, model.prefs.theme.accentColor.map { Color(nsColor: $0) })
+            .environment(\.paneBackground, Color(nsColor: model.prefs.theme.backgroundColor))
             .environment(\.codeFamily, model.prefs.fontName)
             .environment(\.agentName, feed.agentName)
             .environment(\.reusePrompt, RowAction(key: address) { text in
@@ -43,6 +46,7 @@ struct MessagesPane: View {
             .environment(\.redoRevert, feed.isOpenCode ? RowAction(key: "\(ObjectIdentifier(feed))") { [feed] _ in Task { await feed.redoRevert() } } : nil)
             .environment(\.unrewindable, feed.summarized)
             .environment(\.expandsDiffs, expandsDiffs)
+            .environment(\.noGlass, noGlass)
             .environment(\.linksPaths, record?.machine == nil)
     }
 }
@@ -263,7 +267,7 @@ private struct MessageList: View {
             // At the end, stay there when rows come or the list shrinks (a
             // question from Claude); further up, keep what is being read in place.
             .defaultScrollAnchor(atBottom ? .bottom : .top, for: .sizeChanges)
-            // The rows fade out under the field's glass rather than stop at a line.
+            // The rows fade out under the field rather than stop at a line.
             .scrollEdgeEffectStyle(.soft, for: .bottom)
             .onScrollGeometryChange(for: ListGeometry.self, of: Self.geometry, action: geometryChanged)
         }
@@ -1160,7 +1164,7 @@ private struct Composer: View {
                 }
                 // As the Codex app's field: the text on top, then a row with
                 // what to attach and the agent's settings, and the round
-                // button. On Liquid Glass, which the conversation runs under.
+                // button. On a solid surface; the Send button alone is glass.
                 VStack(alignment: .leading, spacing: size * 0.6) {
                     // A menu of Claude's own over its box: what the box held shows again once it closes.
                     if let held = feed.heldInBox, feed.dialog == nil {
@@ -1215,7 +1219,7 @@ private struct Composer: View {
                 .padding(.horizontal, size * 0.6)
                 .padding(.top, size * 0.95)
                 .padding(.bottom, size * 0.6)
-                .paneGlass(.regular, in: .rect(cornerRadius: Self.corner(size)))
+                .paneSurface(in: .rect(cornerRadius: Self.corner(size)))
                 .overlay {
                     if dropping {
                         RoundedRectangle(cornerRadius: Self.corner(size))

@@ -261,7 +261,7 @@ struct FilePopup: View {
                 if paths.indices.contains(selection) { proxy.scrollTo(paths[selection]) }
             }
         }
-        .paneGlass(.regular, in: .rect(cornerRadius: 14))
+        .paneSurface(in: .rect(cornerRadius: 14))
         .padding(.horizontal, 16)
         .padding(.top, 6)
     }
@@ -371,7 +371,7 @@ struct CommandPopup: View {
                 }
             }
         }
-        .paneGlass(.regular, in: .rect(cornerRadius: 14))
+        .paneSurface(in: .rect(cornerRadius: 14))
         .padding(.horizontal, 16)
         .padding(.top, 6)
     }

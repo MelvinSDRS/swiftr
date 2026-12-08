@@ -80,6 +80,7 @@ struct UsageStrip: View {
             .accessibilityLabel(UsageText.summary(shown, now: now))
             .popover(isPresented: $open, arrowEdge: .top) {
                 UsageDetails(shown: shown, size: size) { open = false }
+                    .popoverSurface()
             }
         }
         .task(id: shown.account) {

@@ -765,18 +765,18 @@ struct ModelPickerCard: View {
             Button { Task { await feed.menus.choose("esc") } } label: {
                 KeyedLabel(title: "Cancel", key: "esc", size: size)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.bordered)
             .help("Esc on Claude's screen")
             Button { Task { await feed.menus.choose("enter") } } label: {
                 KeyedLabel(title: "Set as Default", key: "D", size: size)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.bordered)
             .disabled(!chosen)
             .help("Enter on Claude's screen: new sessions start with it too")
             Button { Task { await feed.menus.choose("s") } } label: {
                 KeyedLabel(title: "This Session", key: "↩", size: size, onAccent: true)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.borderedProminent)
             .disabled(!chosen)
             .help("s on Claude's screen: new sessions keep your default")
         }
@@ -1017,7 +1017,7 @@ struct ResumeCard: View {
                     .foregroundStyle(.secondary)
                 if !feed.menus.allProjectsShown(menu), menu.canSwitchProjects, menu.search.isEmpty {
                     Button("Show All Projects") { feed.menus.showAllProjects(true) }
-                        .buttonStyle(.glass)
+                        .buttonStyle(.bordered)
                         .controlSize(.small)
                 }
             }
@@ -1107,12 +1107,12 @@ struct ResumeCard: View {
             Button { Task { await feed.menus.choose("esc") } } label: {
                 KeyedLabel(title: "Cancel", key: "esc", size: size)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.bordered)
             .help("Esc on Claude's screen")
             Button { Task { await feed.menus.choose("enter") } } label: {
                 KeyedLabel(title: "Resume", key: "↩", size: size, onAccent: true)
             }
-            .buttonStyle(.glassProminent)
+            .buttonStyle(.borderedProminent)
             .disabled(menu?.entries.isEmpty != false)
             .help(menu?.searching == true ? "Enter on Claude's screen: its first match" : "Enter on Claude's screen: the conversation under its cursor")
         }
@@ -1365,15 +1365,15 @@ struct ScreenQuestionCard: View {
             if feed.acting, choosing == nil { ProgressView().controlSize(.small) }
             if prompt.isReview, let submit = prompt.options.first(where: { $0.label.lowercased().hasPrefix("submit") }) {
                 Button("Submit Answers") { pick(submit) }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
                     .help("Send the answers to \(feed.agentName)")
             } else if let q, q.multiSelect {
                 Button("Continue") { send(q) }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.borderedProminent)
                     .help("Takes the ticked answers, then on to the next step")
             }
         }
-        .buttonStyle(.glass)
+        .buttonStyle(.bordered)
         .disabled(feed.acting)
         .font(.system(size: size * 0.9))
     }

@@ -319,6 +319,9 @@ private struct PlanRow: View {
 extension EnvironmentValues {
     /// The theme's accent, for the Send button; nil for the Mac's.
     @Entry var themeAccent: Color? = nil
+    /// The pane's own color, under the field, the cards and the menus,
+    /// which are solid (`paneSurface`).
+    @Entry var paneBackground: Color = Color(nsColor: .windowBackgroundColor)
     /// The terminal's font family, for code; "" for SF Mono.
     @Entry var codeFamily: String = Preferences.defaultFontName
     /// Whose conversation shows: "Claude", "Codex", "OpenCode".
@@ -331,6 +334,10 @@ extension EnvironmentValues {
     @Entry var redoRevert: RowAction? = nil
     /// Prompts /rewind no longer lists (a summary replaced them).
     @Entry var unrewindable: Set<String> = []
+    /// On trial, off unless set (`defaults write com.melvinsiadous.Swiftr
+    /// messagesNoGlass -bool true`): the pane's solid surface in place of
+    /// its glass, to compare a scroll with and without it.
+    @Entry var noGlass = false
     #if DEBUG
     /// Drawn by a debug render (ImageRenderer): no scroll views.
     @Entry var flatRender = false
@@ -1282,9 +1289,62 @@ extension View {
     }
 
     /// Liquid Glass. A debug render, which can't draw glass, gets a plain
-    /// fill of the same shape.
-    func paneGlass(_ glass: Glass = .regular, in shape: some Shape) -> some View {
+    /// fill of the same shape; the `noGlass` trial, the pane's solid surface.
+    func paneGlass(_ glass: Glass = .regular, in shape: some InsettableShape) -> some View {
         modifier(PaneGlass(glass: glass, shape: shape))
+    }
+
+    /// A solid surface, as the Codex app's field: a step lighter than the
+    /// pane in dark; white, with a faint line and shadow, in light. The
+    /// field, the menus and the cards over it. `edge`: a line in that
+    /// color instead (a card's kind).
+    func paneSurface(in shape: some InsettableShape, edge: Color? = nil) -> some View {
+        modifier(PaneSurface(shape: shape, edge: edge))
+    }
+
+    /// The same surface under a popover, in place of its glass.
+    func popoverSurface() -> some View {
+        modifier(PopoverSurface())
+    }
+}
+
+private struct PaneSurface<S: InsettableShape>: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.paneBackground) private var base
+    let shape: S
+    let edge: Color?
+
+    func body(content: Content) -> some View {
+        content.background {
+            if scheme == .dark {
+                shape.fill(SurfaceFill(base: base))
+                    .overlay {
+                        if let edge { shape.strokeBorder(edge.opacity(0.22), lineWidth: 1) }
+                    }
+            } else {
+                shape.fill(SurfaceFill(base: base))
+                    .overlay(shape.strokeBorder(edge.map { $0.opacity(0.18) } ?? Color.black.opacity(0.1), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
+            }
+        }
+    }
+}
+
+private struct PopoverSurface: ViewModifier {
+    @Environment(\.paneBackground) private var base
+
+    func body(content: Content) -> some View {
+        content.presentationBackground(SurfaceFill(base: base))
+    }
+}
+
+/// The surface's color: the pane's with 13% white over it in dark, white
+/// in light.
+struct SurfaceFill: ShapeStyle {
+    let base: Color
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        environment.colorScheme == .dark ? base.mix(with: .white, by: 0.13, in: .device) : .white
     }
 }
 
@@ -1307,18 +1367,21 @@ private struct PaneDrop: ViewModifier {
     }
 }
 
-private struct PaneGlass<S: Shape>: ViewModifier {
+private struct PaneGlass<S: InsettableShape>: ViewModifier {
     #if DEBUG
     @Environment(\.flatRender) private var flat
     #else
     private let flat = false
     #endif
+    @Environment(\.noGlass) private var noGlass
     let glass: Glass
     let shape: S
 
     func body(content: Content) -> some View {
         if flat {
             content.background(Color.primary.opacity(0.07), in: shape)
+        } else if noGlass {
+            content.paneSurface(in: shape)
         } else {
             content.glassEffect(glass, in: shape)
         }

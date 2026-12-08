@@ -264,6 +264,21 @@ public final class TerminalStore {
         m.replace(record)
     }
 
+    /// The person marked `address` as not seen: its last turn counts as
+    /// new again, here at once. Returns the turn to write in `herdr.seen`,
+    /// the one before; nil for a terminal that ended no turn, or whose last
+    /// turn is new already.
+    public func noteUnseen(_ address: String) -> Int? {
+        guard let m = models[address], m.turn > 0, m.turn <= (m.seen ?? m.turn) else { return nil }
+        let before = m.turn - 1
+        var record = m.record
+        var labels = record["labels"] ?? .object([:])
+        labels["herdr.seen"] = .string(String(before))
+        record["labels"] = labels
+        m.replace(record)
+        return before
+    }
+
     public func model(_ address: String) -> TerminalModel? { models[address] }
 
     public var all: [TerminalModel] { order.compactMap { models[$0] } }

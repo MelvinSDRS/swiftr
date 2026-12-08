@@ -50,9 +50,34 @@ public struct UnseenAgents: Sendable, Equatable {
         addresses.subtract(shown)
     }
 
+    /// The person marked this agent as not seen (Mark as Unread).
+    public mutating func marked(_ address: String) {
+        addresses.insert(address)
+    }
+
     /// Only the terminals still there stay.
     public mutating func keep(where isThere: (String) -> Bool) {
         addresses = addresses.filter(isThere)
+    }
+}
+
+/// Pinned tabs come first in their space, in their own order: where a tab
+/// may go among the others.
+public enum TabPins {
+    /// The places a tab may take in a space of `count` tabs, `pinnedCount`
+    /// of them pinned, this one counted with them when `pinned`.
+    public static func places(pinned: Bool, pinnedCount: Int, count: Int) -> ClosedRange<Int> {
+        let last = max(0, count - 1)
+        let pins = max(0, min(pinnedCount, count))
+        if pinned { return 0 ... max(0, pins - 1) }
+        return min(pins, last) ... last
+    }
+
+    /// Where a tab goes once pinned or unpinned: after the last pinned
+    /// tab. `pinnedCount` counts the tabs pinned once that is done.
+    public static func place(pinned: Bool, pinnedCount: Int, count: Int) -> Int {
+        let places = places(pinned: pinned, pinnedCount: pinnedCount, count: count)
+        return pinned ? places.upperBound : places.lowerBound
     }
 }
 

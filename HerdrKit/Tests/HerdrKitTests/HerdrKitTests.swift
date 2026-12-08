@@ -251,6 +251,33 @@ import Testing
         #expect(m.status?.state == "blocked")
         #expect((m.statusMs ?? 0) > 1000)
     }
+
+    /// Mark as Unread: the last turn counts as new again, until seen again.
+    @MainActor @Test func aSeenTurnMarkedUnseenIsNewAgain() throws {
+        let store = TerminalStore()
+        store.reset(seq: 1, terminals: [
+            ["address": "t1", "state": "live", "status": ["state": "idle"], "turn": 3, "labels": ["herdr.space": "s1", "herdr.seen": "3"]],
+            // Never looked at from any client, at rest.
+            ["address": "t2", "state": "live", "status": ["state": "idle"], "turn": 1],
+            // No turn yet: nothing to mark.
+            ["address": "t3", "state": "live", "status": ["state": "idle"], "turn": 0],
+        ])
+        let m = try #require(store.model("t1"))
+        #expect(m.attention == .idle)
+        #expect(store.noteUnseen("t1") == 2)
+        #expect(m.seen == 2)
+        #expect(m.labels["herdr.space"] == "s1")
+        #expect(m.attention == .done)
+        // New already: nothing more to write.
+        #expect(store.noteUnseen("t1") == nil)
+        #expect(m.seen == 2)
+        store.noteSeen("t1", turn: 3)
+        #expect(m.attention == .idle)
+        #expect(store.noteUnseen("t2") == 0)
+        #expect(store.model("t2")?.attention == .done)
+        #expect(store.noteUnseen("t3") == nil)
+        #expect(store.noteUnseen("t9") == nil)
+    }
 }
 
 import Synchronization

@@ -117,6 +117,9 @@ final class AppModel {
     /// Agents the sidebar keeps with the done ones until the pointer leaves
     /// it, by address (`keepDoneAgents`).
     private(set) var keptDone: Set<String> = []
+    /// Agents marked as unread while on screen, by address: they stay so
+    /// until they leave it or work again (`markUnread`).
+    @ObservationIgnored private(set) var heldUnread: Set<String> = []
     /// The pointer is on the sidebar.
     @ObservationIgnored var pointerOnSidebar = false
 
@@ -806,19 +809,38 @@ final class AppModel {
     }
 
     /// Agents that report a status and have a pane, by state from the most
-    /// urgent, as herdr-app groups them; in each group, the latest change first.
+    /// urgent, as herdr-app groups them; in each group, the latest change
+    /// first. Over them, the agents of pinned tabs, in their tabs' order:
+    /// their rows stay where they are whatever their state.
     var agentGroups: [AgentGroup] {
-        let placed = Set(allSpaces.flatMap(\.addresses))
+        let spaces = allSpaces
+        let placed = Set(spaces.flatMap(\.addresses))
         // A sleeping agent reports nothing, its shell is all that runs: it stays listed, idle.
         let agents = store.all.filter { ($0.isAgent || sleepers.isAsleep($0.address)) && $0.isLive && placed.contains($0.address) }
+        var pinOrder: [String: Int] = [:]
+        if let pins = view.pinnedTabs {
+            for space in spaces {
+                for tab in space.tabs where pins.contains(tabKey(tab, in: space)) {
+                    for address in addresses(of: tab, in: space) { pinOrder[address] = pinOrder.count }
+                }
+            }
+        }
+        let pinned = agents.filter { pinOrder[$0.address] != nil }.sorted { (pinOrder[$0.address] ?? 0) < (pinOrder[$1.address] ?? 0) }
         // A kept agent seen since stays with the done ones.
         let group = { (a: TerminalModel) in
             if a.attention == .none { return Attention.idle }
             return a.attention == .idle && self.keptDone.contains(a.address) ? Attention.done : a.attention
         }
-        return Dictionary(grouping: agents, by: group)
+        let groups = Dictionary(grouping: pinned.isEmpty ? agents : agents.filter { pinOrder[$0.address] == nil }, by: group)
             .map { AgentGroup(attention: $0.key, agents: $0.value.sorted(by: latestFirst)) }
             .sorted { $0.attention > $1.attention }
+        if pinned.isEmpty { return groups }
+        return [AgentGroup(attention: pinned.map(\.attention).max() ?? .idle, agents: pinned, pinned: true)] + groups
+    }
+
+    /// How many agents a tab holds, the sleeping ones too.
+    func agentCount(in tab: LayoutTab, of space: SpaceItem) -> Int {
+        addresses(of: tab, in: space).count { store.model($0)?.isAgent == true || sleepers.isAsleep($0) }
     }
 
     /// `AgentGroup.latestFirst`, a sleeping agent at the time its row keeps.
@@ -873,6 +895,7 @@ final class AppModel {
         for key in v.expandedSpaces ?? [] where !readyMachines.contains(splitAddress(key).machine) { keepSpaces.insert(key) }
         for key in v.focusedPane.keys where !readyMachines.contains(splitAddress(key).machine) { keepTabs.insert(key) }
         for key in v.zoomedPane.keys where !readyMachines.contains(splitAddress(key).machine) { keepTabs.insert(key) }
+        for key in v.pinnedTabs ?? [] where !readyMachines.contains(splitAddress(key).machine) { keepTabs.insert(key) }
         let active = v.activeSpace
         v.prune(spaces: keepSpaces, tabs: keepTabs)
         if v.activeSpace == nil { v.activeSpace = active }
@@ -904,7 +927,13 @@ final class AppModel {
     /// Marks what is on screen as seen (`herdr.seen`): once per turn, only up.
     func markSeen() {
         guard appActive, link == .connected, let c = connection else { return }
-        let visible = visibleAddresses
+        var visible = visibleAddresses
+        // Marked as unread while on screen: not seen again by staying there,
+        // only once it left the screen and came back, or worked again.
+        if !heldUnread.isEmpty {
+            heldUnread = heldUnread.filter { visible.contains($0) && store.model($0)?.attention == .done }
+            visible.removeAll(where: heldUnread.contains)
+        }
         alerts.looked(at: visible)
         for address in visible {
             guard let m = store.model(address), m.turn > 0, m.turn > (m.seen ?? 0), seenSent[address] != m.turn else { continue }
@@ -913,6 +942,49 @@ final class AppModel {
             // Here and now, not when the label comes back: a turn that ends
             // on screen goes straight to idle, its row never under Done.
             store.noteSeen(address, turn: turn)
+            Task {
+                _ = try? await c.call("terminal.label", ["terminal": .string(address), "labels": ["herdr.seen": .string(String(turn))]])
+            }
+        }
+    }
+
+    /// Mark as Unread has something to do there: an agent at rest, whose
+    /// last turn was seen.
+    func canMarkUnread(_ addresses: [String]) -> Bool {
+        addresses.contains { address in
+            store.model(address).map { $0.isLive && $0.turn > 0 && $0.attention == .idle } ?? false
+        }
+    }
+
+    /// Mark as Unread: these agents' last turn counts as new again, here and
+    /// on every client (`herdr.seen` goes back one turn), and in the Dock
+    /// icon's count. One on screen stays so while it stays there.
+    func markUnread(_ addresses: [String]) {
+        guard link == .connected, let c = connection else { return }
+        let visible = Set(visibleAddresses)
+        for address in addresses {
+            guard let m = store.model(address), m.isLive, m.attention == .idle, let seen = store.noteUnseen(address) else { continue }
+            seenSent[address] = nil
+            if visible.contains(address) { heldUnread.insert(address) }
+            alerts.markedUnread(address)
+            Task {
+                _ = try? await c.call("terminal.label", ["terminal": .string(address), "labels": ["herdr.seen": .string(String(seen))]])
+            }
+        }
+    }
+
+    /// Mark as Read: these agents' last turn is seen, without showing them.
+    func markRead(_ addresses: [String]) {
+        guard link == .connected, let c = connection else { return }
+        heldUnread.subtract(addresses)
+        alerts.looked(at: addresses)
+        for address in addresses {
+            guard let m = store.model(address), m.attention == .done, m.turn > (m.seen ?? 0) else { continue }
+            let turn = m.turn
+            seenSent[address] = turn
+            store.noteSeen(address, turn: turn)
+            // Its row goes to the idle ones now, the pointer on the sidebar or not.
+            keptDone.remove(address)
             Task {
                 _ = try? await c.call("terminal.label", ["terminal": .string(address), "labels": ["herdr.seen": .string(String(turn))]])
             }

@@ -136,6 +136,12 @@ final class AgentAlerts: NSObject, UNUserNotificationCenterDelegate {
         withdraw(addresses.filter(posted.contains))
     }
 
+    /// The person marked this agent as unread: it counts on the Dock icon
+    /// until looked at.
+    func markedUnread(_ address: String) {
+        unseen.marked(address)
+    }
+
     /// Terminals came, went or changed: those gone or ended leave the count.
     func terminalsChanged() {
         guard unseen.count > 0 else { return }

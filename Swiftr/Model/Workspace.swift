@@ -79,16 +79,20 @@ struct MachineItem: Identifiable, Equatable {
     var isConnected: Bool { state == "connected" }
 }
 
-/// The agents in one state, as the sidebar shows them.
+/// The agents in one state, as the sidebar shows them; or the pinned ones,
+/// whatever their state.
 struct AgentGroup: Identifiable {
     let attention: Attention
     let agents: [TerminalModel]
+    /// The agents of pinned tabs, over the other groups.
+    var pinned = false
 
-    var id: Int { attention.rawValue }
+    var id: Int { pinned ? -1 : attention.rawValue }
 
     /// What the view state keeps for it when folded.
     var key: String {
-        switch attention {
+        if pinned { return "pinned" }
+        return switch attention {
         case .needsYou: "needsYou"
         case .done: "done"
         case .working: "working"

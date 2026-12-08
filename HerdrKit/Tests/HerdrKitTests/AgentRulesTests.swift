@@ -84,6 +84,43 @@ import Testing
         #expect(unseen.addresses == ["t1"])
         #expect(unseen.badge == "1")
     }
+
+    @Test func markedByHandCountsUntilLookedAt() {
+        var unseen = UnseenAgents()
+        unseen.marked("t1")
+        unseen.marked("t1")
+        #expect(unseen.badge == "1")
+        unseen.looked(at: ["t1"])
+        #expect(unseen.count == 0)
+    }
+}
+
+@Suite struct TabPinsTests {
+    @Test func pinnedTabsStayFirst() {
+        // Five tabs, two of them pinned.
+        #expect(TabPins.places(pinned: true, pinnedCount: 2, count: 5) == 0 ... 1)
+        #expect(TabPins.places(pinned: false, pinnedCount: 2, count: 5) == 2 ... 4)
+        // None pinned: any place.
+        #expect(TabPins.places(pinned: false, pinnedCount: 0, count: 5) == 0 ... 4)
+        // All pinned.
+        #expect(TabPins.places(pinned: true, pinnedCount: 3, count: 3) == 0 ... 2)
+        #expect(TabPins.places(pinned: true, pinnedCount: 1, count: 1) == 0 ... 0)
+    }
+
+    @Test func aTabJustPinnedGoesAfterTheLastPinned() {
+        // The third pin of five tabs lands third.
+        #expect(TabPins.place(pinned: true, pinnedCount: 3, count: 5) == 2)
+        #expect(TabPins.place(pinned: true, pinnedCount: 1, count: 5) == 0)
+        // Unpinned, it is the first of the others.
+        #expect(TabPins.place(pinned: false, pinnedCount: 2, count: 5) == 2)
+        #expect(TabPins.place(pinned: false, pinnedCount: 0, count: 5) == 0)
+    }
+
+    @Test func oddCountsStayInside() {
+        #expect(TabPins.places(pinned: false, pinnedCount: 7, count: 3) == 2 ... 2)
+        #expect(TabPins.places(pinned: true, pinnedCount: 0, count: 3) == 0 ... 0)
+        #expect(TabPins.places(pinned: false, pinnedCount: 0, count: 0) == 0 ... 0)
+    }
 }
 
 @Suite struct ClaudeTitleTests {

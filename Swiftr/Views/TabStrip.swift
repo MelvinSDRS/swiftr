@@ -265,7 +265,7 @@ struct TabStrip: View {
                 if drag == nil {
                     let placed = ids.compactMap { frames[$0] }
                     guard placed.count == ids.count, ids.indices.contains(index) else { return }
-                    drag = TabDrag(id: tab.id, from: index, frames: placed)
+                    drag = TabDrag(id: tab.id, from: index, frames: placed, places: model.places(of: tab, in: space))
                 }
                 // The tabs changed meanwhile (another screen): let go.
                 guard drag?.frames.count == ids.count else {
@@ -487,26 +487,33 @@ private struct TabDrag: Equatable {
     let from: Int
     /// Where the chips sat when the drag began, in tab order.
     let frames: [CGRect]
+    /// The places it may take: a pinned tab among the pinned ones, another
+    /// after them.
+    let places: ClosedRange<Int>
     var dx: CGFloat = 0
     /// Where the tab lands if dropped now.
     var to: Int
 
-    init(id: String, from: Int, frames: [CGRect]) {
+    init(id: String, from: Int, frames: [CGRect], places: ClosedRange<Int>) {
         self.id = id
         self.from = from
         self.frames = frames
+        // Out of its places already (tabs moved from herdr-app): anywhere,
+        // and the move itself puts it back among its own.
+        self.places = places.contains(from) && frames.indices.contains(places.upperBound) ? places : 0 ... max(0, frames.count - 1)
         to = from
     }
 
-    /// Follows the pointer, inside the strip; the tab lands past each tab
-    /// whose middle its leading edge passed.
+    /// Follows the pointer, inside its places on the strip; the tab lands
+    /// past each tab whose middle its leading edge passed.
     mutating func follow(_ x: CGFloat) {
-        guard let first = frames.first, let last = frames.last else { return }
+        guard frames.indices.contains(places.lowerBound), frames.indices.contains(places.upperBound) else { return }
+        let (first, last) = (frames[places.lowerBound], frames[places.upperBound])
         let me = frames[from]
         dx = min(max(x, first.minX - me.minX), last.maxX - me.maxX)
         let passedRight = frames.indices.filter { $0 > from && frames[$0].midX < me.maxX + dx }.count
         let passedLeft = frames.indices.filter { $0 < from && frames[$0].midX > me.minX + dx }.count
-        to = from + passedRight - passedLeft
+        to = min(max(from + passedRight - passedLeft, places.lowerBound), places.upperBound)
     }
 
     /// How far the chip at `index` moves: the dragged one follows the
@@ -577,6 +584,13 @@ struct TabChip: View {
             .buttonStyle(.borderless)
             .opacity(hovering ? 1 : 0)
             .help("Close Tab (⌘W)")
+            // A pinned tab's mark, where the close button comes under the pointer.
+            .background {
+                if model.isPinned(tab, in: space) {
+                    PinMark()
+                        .opacity(hovering ? 0 : 1)
+                }
+            }
         }
         .font(.callout)
         .padding(.leading, 11)
@@ -596,14 +610,13 @@ struct TabChip: View {
             }
         }
         .contextMenu {
-            Button("Rename…") {
-                model.select(tab: tab, in: space)
-                model.renaming = .tab(Place(space.machine, tab.id), tab.name)
-            }
-            if index > 0 {
+            TabMenuItems(space: space, tab: tab, addresses: model.addresses(of: tab, in: space), selects: true)
+            // Among the pinned tabs, or among the others.
+            let places = model.places(of: tab, in: space)
+            if index > places.lowerBound {
                 Button("Move Left") { model.moveTab(tab.id, in: space, to: index - 1) }
             }
-            if index < space.tabs.count - 1 {
+            if index < places.upperBound {
                 Button("Move Right") { model.moveTab(tab.id, in: space, to: index + 1) }
             }
             SleepMenuItems(addresses: model.addresses(of: tab, in: space))

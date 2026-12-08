@@ -10,6 +10,8 @@ import SwiftUI
 ///   object = "newTab" | "split-row" | "split-column" | "closePane" | "closeTab" | "close-tab:tb…"
 ///   | "tab:N" | "space:N" | "next-space:1|-1" | "zoom" | "focus:left|right|up|down" | "newSpace" | "dump"
 ///   | "type:text" | "rename-tab:name" | "rename-space:name" | "weights:0.3" | "front" | "back" | "active:0|1" | "reopen"
+///   | "mark-unread" | "mark-unread:t3" | "mark-read" | "mark-read:t3" (the shown tab's agents, or that agent)
+///   | "pin-tab:on|off" | "pin-tab:tb…=on|off" | "pin-agent:t3=on|off" | "rename-agent:t3" | "move-tab:2"
 ///   | "history:back" | "history:forward" (Back and Forward, through the tabs shown before)
 ///   | "mouse-button:3" | "mouse-button:4" (a mouse's Back and Forward side buttons, pressed over the window)
 ///   | "machine-menu:server=Icon/Mac mini" | "machine-name:server=Hetzner"
@@ -128,6 +130,36 @@ enum DebugHooks {
             }
         case "rename-space":
             if let s = model.activeSpace { model.rename(.space(s.place, s.space.name), to: parts.count > 1 ? parts[1] : "") }
+        case "mark-unread", "mark-read":
+            // What Mark as Unread or Mark as Read does in an agent row's menu (mark-unread:t3), or,
+            // with no address, in the shown tab's.
+            let shown = model.activeSpace.flatMap { s in model.activeTab(in: s).map { model.addresses(of: $0, in: s) } } ?? []
+            let addresses = parts.count > 1 ? [parts[1]] : shown
+            if parts.first == "mark-unread" { model.markUnread(addresses) } else { model.markRead(addresses) }
+        case "pin-tab":
+            // What Pin or Unpin does in a tab's menu: pin-tab:on|off for the shown tab,
+            // pin-tab:tb…=on|off (or server/tb…=on) for any.
+            let pair = (parts.count > 1 ? parts[1] : "").split(separator: "=", maxSplits: 1).map(String.init)
+            if pair.count == 2 {
+                let (machine, local) = splitAddress(pair[0])
+                if let place = model.place(ofTab: local, on: machine) { model.setPinned(pair[1] == "on", tab: place.tab, in: place.space) }
+            } else if let s = model.activeSpace, let t = model.activeTab(in: s) {
+                model.setPinned(pair.first == "on", tab: t, in: s)
+            }
+        case "pin-agent", "rename-agent":
+            // What Pin, Unpin or Rename… does in an agent row's menu, for its tab:
+            // pin-agent:t3=on|off, rename-agent:t3 (the alert opens).
+            let pair = (parts.count > 1 ? parts[1] : "").split(separator: "=", maxSplits: 1).map(String.init)
+            if let place = model.place(of: pair.first ?? "") {
+                if parts.first == "rename-agent" {
+                    model.renaming = .tab(Place(place.space.machine, place.tab.id), place.tab.name)
+                } else {
+                    model.setPinned(pair.last == "on", tab: place.tab, in: place.space)
+                }
+            }
+        case "move-tab":
+            // What Move Left or Move Right does for the shown tab: move-tab:<index from 0>.
+            if let s = model.activeSpace, let t = model.activeTab(in: s) { model.moveTab(t.id, in: s, to: Int(parts.last ?? "") ?? 0) }
         case "new-space":
             // A space in a folder: new-space:/path here, new-space:server=/path there.
             let arg = parts.count > 1 ? parts[1] : ""
@@ -1849,7 +1881,9 @@ enum DebugHooks {
             case .letter(let letter, let hash): "letter:\(letter):\(Int(hash % UInt32(SpaceIconView.letterColors.count)))"
             }
             return ["id": s.id, "title": model.title(of: s), "name": s.space.name, "expanded": model.isExpanded(s),
-                    "tabs": s.tabs.map { ["id": $0.id, "name": $0.name, "icon": model.programKey(of: $0, in: s) ?? "", "subtitle": model.subtitle(of: $0, in: s)] },
+                    "tabs": s.tabs.map { ["id": $0.id, "name": $0.name, "icon": model.programKey(of: $0, in: s) ?? "", "subtitle": model.subtitle(of: $0, in: s),
+                                          "pinned": model.isPinned($0, in: s) ? "yes" : "no",
+                                          "attention": "\(model.attention(of: model.addresses(of: $0, in: s)))"] },
                     "icon": icon?.image.map { "image:" + $0 } ?? icon?.folder.map { "folder:" + $0 } ?? icon?.symbol ?? "", "look": look,
                     "folder": model.shownFolder(of: s)]
         }
@@ -1955,15 +1989,20 @@ enum DebugHooks {
             ] as [String: Any]
         }
         out["agentGroups"] = model.agentGroups.map { group -> [String: Any] in
-            ["attention": "\(group.attention)", "folded": model.isFolded(group),
+            ["attention": "\(group.attention)", "key": group.key, "folded": model.isFolded(group),
              "agents": group.agents.map { a in
                  "\(a.address) \(a.statusMs ?? 0) " + (a.statusMs.map { ElapsedTime.text(since: $0, now: .now) } ?? "-")
              }]
         }
         out["agentRows"] = Dictionary(uniqueKeysWithValues: model.agentGroups.flatMap(\.agents).map { a in
-            (a.address, ["logo": AgentRow.icon(of: a), "folder": AgentRow.folder(of: a), "subtitle": AgentRow.subtitle(of: a),
-                         "help": a.status?.message ?? ""])
+            // As the row reads it: its tab's name, when it is the tab's only agent.
+            let tabName = model.place(of: a.address).flatMap { model.agentCount(in: $0.tab, of: $0.space) == 1 ? $0.tab.name : nil }
+            return (a.address, ["logo": AgentRow.icon(of: a), "folder": AgentRow.folder(of: a),
+                                "subtitle": AgentRow.subtitle(of: a, tabName: tabName), "attention": "\(a.attention)",
+                                "help": a.status?.message ?? ""])
         })
+        out["pinnedTabs"] = (model.view.pinnedTabs ?? []).sorted()
+        out["heldUnread"] = model.heldUnread.sorted()
         out["foldedAgentGroups"] = (model.view.foldedAgentGroups ?? []).sorted()
         out["expandedSpaces"] = (model.view.expandedSpaces ?? []).sorted()
         out["sidebarRows"] = sidebarRows()

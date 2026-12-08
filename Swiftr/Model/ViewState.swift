@@ -38,6 +38,9 @@ struct ViewState: Codable, Equatable {
     var spaceIcons: [String: SpaceIcon]?
     /// Spaces whose tabs the sidebar lists under them, by space key.
     var expandedSpaces: Set<String>?
+    /// Pinned tabs, by tab key: first in their space's strip, their agents
+    /// under "Pinned" in the sidebar. Swiftr only.
+    var pinnedTabs: Set<String>?
 
     static func url(session: String) -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -71,6 +74,7 @@ struct ViewState: Codable, Equatable {
         zoomedPane = zoomedPane.filter { tabs.contains($0.key) }
         if let icons = spaceIcons?.filter({ spaces.contains($0.key) }) { spaceIcons = icons.isEmpty ? nil : icons }
         if let open = expandedSpaces?.filter({ spaces.contains($0) }) { expandedSpaces = open.isEmpty ? nil : open }
+        if let pins = pinnedTabs?.filter({ tabs.contains($0) }) { pinnedTabs = pins.isEmpty ? nil : pins }
     }
 }
 

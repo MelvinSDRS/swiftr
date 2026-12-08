@@ -263,6 +263,8 @@ extension AppModel {
         let address = try await runShell(on: space.machine, space: space.space.id, tab: tabID, folder: folder, size: size, command: command)
         defer { busy.remove(address) }
         let local = splitAddress(address).local
+        // Opened from a pinned tab, it comes after the last pinned one.
+        let after = after.map { lastPinned(from: $0, in: space) }
         try await slot.update(c) { doc in
             guard doc.pane(showing: local) == nil, doc.space(space.space.id) != nil else { return false }
             return doc.addTab(LayoutDocument.tab(id: tabID, name: name, pane: LayoutDocument.pane(id: paneID, terminal: local)), toSpace: space.space.id, after: after)
@@ -623,10 +625,17 @@ extension AppModel {
         }
     }
 
-    /// Puts a tab at `index` in its space, for herdr-app too.
+    /// Puts a tab at `index` in its space, for herdr-app too: among the
+    /// pinned tabs if it is one, else after them.
     func moveTab(_ tabID: String, in space: SpaceItem, to index: Int) {
         guard let c = connection, let slot = slots[space.machine] else { return }
-        let shown = (spaces(on: space.machine).first { $0.id == space.id } ?? space).tabs.map(\.id)
+        let now = spaces(on: space.machine).first { $0.id == space.id } ?? space
+        let shown = now.tabs.map(\.id)
+        var index = index
+        if let tab = now.tabs.first(where: { $0.id == tabID }) {
+            let places = places(of: tab, in: now)
+            index = min(max(index, places.lowerBound), places.upperBound)
+        }
         guard let order = moved(tabID, in: shown, to: index) else { return }
         let token = nextMove()
         pendingTabs[space.id] = PendingOrder(ids: order.ids, token: token)
@@ -634,6 +643,43 @@ extension AppModel {
             do { try await slot.update(c) { $0.moveTab(tabID, to: order.index) } } catch { report(error) }
             if pendingTabs[space.id]?.token == token { pendingTabs[space.id] = nil }
         }
+    }
+
+    // MARK: Pinned tabs
+
+    func isPinned(_ tab: LayoutTab, in space: SpaceItem) -> Bool {
+        view.pinnedTabs?.contains(tabKey(tab, in: space)) == true
+    }
+
+    /// The places a tab may take among its space's tabs: the pinned ones
+    /// stay first.
+    func places(of tab: LayoutTab, in space: SpaceItem) -> ClosedRange<Int> {
+        let pins = view.pinnedTabs ?? []
+        let key = tabKey(tab, in: space)
+        return TabPins.places(pinned: pins.contains(key), pinnedCount: space.tabs.count { pins.contains(tabKey($0, in: space)) },
+                              count: space.tabs.count)
+    }
+
+    /// Pins a tab, or lets it go: Swiftr only. Pinned, it goes after the
+    /// last pinned tab of its space, where it stays, and its agents show
+    /// under "Pinned" in the sidebar; let go, it is the first of the others.
+    func setPinned(_ pinned: Bool, tab: LayoutTab, in space: SpaceItem) {
+        let key = tabKey(tab, in: space)
+        var keys = view.pinnedTabs ?? []
+        guard keys.contains(key) != pinned else { return }
+        if pinned { keys.insert(key) } else { keys.remove(key) }
+        view.pinnedTabs = keys.isEmpty ? nil : keys
+        let now = spaces(on: space.machine).first { $0.id == space.id } ?? space
+        let count = now.tabs.count { keys.contains(tabKey($0, in: now)) }
+        moveTab(tab.id, in: now, to: TabPins.place(pinned: pinned, pinnedCount: count, count: now.tabs.count))
+    }
+
+    /// The tab a new one opens after: `tabID`, or the last pinned tab of the
+    /// space when `tabID` is pinned.
+    private func lastPinned(from tabID: String, in space: SpaceItem) -> String {
+        guard let pins = view.pinnedTabs, pins.contains(Place(space.machine, tabID).key) else { return tabID }
+        let now = spaces(on: space.machine).first { $0.id == space.id } ?? space
+        return now.tabs.last { pins.contains(tabKey($0, in: now)) }?.id ?? tabID
     }
 
     /// Puts a machine at `index` in the sidebar: Swiftr's order only.

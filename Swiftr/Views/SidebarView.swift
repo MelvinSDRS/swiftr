@@ -1087,6 +1087,10 @@ struct TabRow: View {
                 ProgramIcon(key: model.programKey(of: tab, in: space) ?? "program")
             }
             .lineLimit(1)
+            if model.isPinned(tab, in: space) {
+                PinMark()
+                    .opacity(hovering ? 0 : 1)
+            }
             StateMark(attention: model.attention(of: model.addresses(of: tab, in: space)),
                       asleep: model.sleepers.anyAsleep(model.addresses(of: tab, in: space)))
                 // The close button takes its place.
@@ -1119,13 +1123,13 @@ struct TabRow: View {
         #endif
         .help(subtitle)
         .contextMenu {
-            Button("Rename…") {
-                model.renaming = .tab(Place(space.machine, tab.id), tab.name)
-            }
-            if index > 0 {
+            TabMenuItems(space: space, tab: tab, addresses: model.addresses(of: tab, in: space))
+            // Among the pinned tabs, or among the others.
+            let places = model.places(of: tab, in: space)
+            if index > places.lowerBound {
                 Button("Move Up") { model.moveTab(tab.id, in: space, to: index - 1) }
             }
-            if index < space.tabs.count - 1 {
+            if index < places.upperBound {
                 Button("Move Down") { model.moveTab(tab.id, in: space, to: index + 1) }
             }
             SleepMenuItems(addresses: model.addresses(of: tab, in: space))
@@ -1254,6 +1258,7 @@ struct AgentRow: View {
         // Asleep, its shell is all that runs there: the row keeps the agent's
         // mark, its tab's name (the session's title) and the time it showed.
         let sleeper = model.sleepers.asleep[agent.address]
+        let place = model.place(of: agent.address)
         HStack(spacing: 8) {
             ProgramIcon(key: sleeper != nil ? "claude" : Self.icon(of: agent))
             VStack(alignment: .leading, spacing: 1) {
@@ -1277,7 +1282,8 @@ struct AgentRow: View {
                         // Level with the text, not sitting on its baseline.
                         .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                 }
-                Text(sleeper != nil ? model.place(of: agent.address).flatMap { $0.tab.name.isEmpty ? nil : $0.tab.name } ?? "Claude Code" : Self.subtitle(of: agent))
+                Text(sleeper != nil ? place.flatMap { $0.tab.name.isEmpty ? nil : $0.tab.name } ?? "Claude Code"
+                    : Self.subtitle(of: agent, tabName: place.flatMap { model.agentCount(in: $0.tab, of: $0.space) == 1 ? $0.tab.name : nil }))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -1286,8 +1292,23 @@ struct AgentRow: View {
         // What it said last, which the row no longer shows.
         .help(agent.status?.message ?? "")
         .contextMenu {
-            SleepMenuItems(addresses: [agent.address], divider: false)
+            // Its tab's: an agent is pinned and named with its tab.
+            if let place {
+                TabMenuItems(space: place.space, tab: place.tab, addresses: [agent.address])
+            }
+            SleepMenuItems(addresses: [agent.address], divider: place != nil)
         }
+    }
+
+    /// The name given to its tab, when it is the tab's only agent: Rename…
+    /// shows on its row too. Not a name the tab got by itself, its number or
+    /// a program's name (the + menu names a tab "Codex", and the tab keeps
+    /// it when another agent runs there); then the session's title, as
+    /// `subtitle(of:)`.
+    static func subtitle(of agent: TerminalModel, tabName: String?) -> String {
+        if let tabName, !tabName.isEmpty, !tabName.allSatisfy(\.isNumber), tabName != name(of: agent),
+           !Programs.all.contains(where: { $0.name == tabName }) { return tabName }
+        return subtitle(of: agent)
     }
 
     /// The folder it works in: "swiftr", "~".
@@ -1332,6 +1353,48 @@ struct StateMark: View {
         } else {
             AttentionDot(attention: attention)
         }
+    }
+}
+
+/// Mark as Unread, Pin and Rename… in a tab's menu, and in the menu of an
+/// agent's row for its tab.
+struct TabMenuItems: View {
+    @Environment(AppModel.self) private var model
+    let space: SpaceItem
+    let tab: LayoutTab
+    /// The agents to mark: the tab's, or the row's own.
+    let addresses: [String]
+    /// The strip shows the tab it renames.
+    var selects = false
+
+    var body: some View {
+        let agents = addresses.compactMap { model.store.model($0) }.filter(\.isAgent)
+        if agents.contains(where: { $0.attention == .done }) {
+            Button("Mark as Read") { model.markRead(addresses) }
+        } else if !agents.isEmpty {
+            // Nothing to mark while it works or waits for an answer.
+            Button("Mark as Unread") { model.markUnread(addresses) }
+                .disabled(!model.canMarkUnread(addresses))
+        }
+        let pinned = model.isPinned(tab, in: space)
+        Button(pinned ? "Unpin" : "Pin") {
+            withAnimation(.smooth(duration: 0.3)) { model.setPinned(!pinned, tab: tab, in: space) }
+        }
+        Button("Rename…") {
+            if selects { model.select(tab: tab, in: space) }
+            model.renaming = .tab(Place(space.machine, tab.id), tab.name)
+        }
+    }
+}
+
+/// A pinned tab's mark.
+struct PinMark: View {
+    var body: some View {
+        Image(systemName: "pin.fill")
+            .font(.system(size: 8, weight: .semibold))
+            .foregroundStyle(.tertiary)
+            .help("Pinned")
+            .accessibilityLabel("Pinned")
     }
 }
 
@@ -1399,6 +1462,11 @@ struct AgentGroupHeader: View {
                 Text("\(group.agents.count)")
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                // Folded, the pinned agents' most urgent state: the other
+                // groups say theirs by name.
+                if group.pinned, folded {
+                    AttentionDot(attention: group.attention)
+                }
                 Spacer(minLength: 0)
                 // Folded, or under the pointer: which way a click goes.
                 FoldMark(collapsed: folded)
@@ -1420,6 +1488,7 @@ struct AgentGroupHeader: View {
     }
 
     private var title: String {
+        if group.pinned { return "Pinned" }
         switch group.attention {
         case .needsYou: return "Needs you"
         case .done: return "Done"
@@ -1428,9 +1497,11 @@ struct AgentGroupHeader: View {
         }
     }
 
-    /// The colors of the agents' own marks.
+    /// The colors of the agents' own marks; none for the pinned ones, each
+    /// in its own state.
     private var color: Color {
-        switch group.attention {
+        if group.pinned { return .secondary }
+        return switch group.attention {
         case .needsYou: .orange
         case .done: .accentColor
         case .working, .idle, .none: .secondary

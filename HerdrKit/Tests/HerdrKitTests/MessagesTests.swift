@@ -108,7 +108,7 @@ private func assistant(_ id: String, _ blocks: [[String: Any]], extra: [String: 
         #expect(turn.answer.id == "main/0")
         #expect(turn.rows.isEmpty)
         #expect(turn.followUp.map(\.id) == ["run:thinking/0", "reply/0"])
-        #expect(turn.followUp.last?.contains("design warnings remain open") == true)
+        #expect(turn.followUp.last.map { Find.hits("design warnings remain open", in: [$0]).count } == 1)
         #expect(turn.milliseconds == 6000)
 
         var paged = Transcript.parse(rest)
@@ -259,7 +259,7 @@ private func assistant(_ id: String, _ blocks: [[String: Any]], extra: [String: 
         ])
         #expect(t.items.suffix(2).map(\.kind) == [.notice(.hookFeedback("[~/bin/check.sh]: lint first")), .command("/goal clear", output: nil)])
         #expect(t.facts.activeGoal == nil)
-        #expect(TranscriptRow.item(t.items[1]).contains("two tests"))
+        #expect(!Find.hits("two tests", in: [TranscriptRow.item(t.items[1])]).isEmpty)
     }
 
     @Test func summarizeFromHereTakesMessagesOutOfRewind() {
@@ -2039,22 +2039,5 @@ private func assistant(_ id: String, _ blocks: [[String: Any]], extra: [String: 
     @Test func quickAnswerKeepsItsTime() {
         let rows = [item("p", .prompt("Hi", images: 0), nil), item("t", .text("Hello."), nil), item("e", .notice(.turnEnded(milliseconds: 2_000)), nil)]
         #expect(TranscriptRow.pieces(rows, openEnd: false) == [.row(rows[0]), .turn(TurnFold(rows: [], answer: rows[1], milliseconds: 2_000))])
-    }
-}
-
-@Suite struct FindTests {
-    @Test func rowsHoldWords() {
-        let prompt = TranscriptRow.item(TranscriptItem(id: "p", kind: .prompt("Fix the Café menu", images: 0)))
-        let text = TranscriptRow.item(TranscriptItem(id: "t", kind: .text("Done: the **menu** opens.")))
-        let call = ToolCall(id: "c", name: "Bash", input: JSON.object(["command": .string("swift test --filter Menu")]),
-                            result: ToolResult(text: "Test run with 12 tests passed", isError: false))
-        let tools = TranscriptRow.activity(id: "a", items: [TranscriptItem(id: "c", kind: .tool(call))])
-        #expect(prompt.contains("cafe"))
-        #expect(prompt.contains("MENU"))
-        #expect(text.contains("menu"))
-        #expect(tools.contains("--filter"))
-        #expect(tools.contains("12 tests"))
-        #expect(!tools.contains("cafe"))
-        #expect(!prompt.contains(""))
     }
 }

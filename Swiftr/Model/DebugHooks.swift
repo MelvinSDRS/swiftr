@@ -1996,6 +1996,8 @@ enum DebugHooks {
         out["quoteOffers"] = QuoteOffer.shownOffers.mapValues(\.debugState)
         out["draftQuotes"] = model.draftQuotes
         out["passageMark"] = PassageMark.debugLast
+        // Where Find's last mark went (⌘F).
+        out["findMark"] = FindMark.debugLast
         out["actions"] = debugActions
         model.alerts.refreshDebugCenter()
         out["firstResponder"] = NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? ""

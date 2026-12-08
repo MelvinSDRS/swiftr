@@ -1332,38 +1332,6 @@ public enum TranscriptRow: Identifiable, Sendable, Equatable {
         }
     }
 
-    /// Whether the row's words hold `query`, whatever the case and accents:
-    /// what was written, the agent's text and thinking, a tool's name, what
-    /// it was about and what came back, a command and its output, a notice.
-    public func contains(_ query: String) -> Bool {
-        guard !query.isEmpty else { return false }
-        func has(_ s: String?) -> Bool {
-            s?.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
-        }
-        func holds(_ item: TranscriptItem) -> Bool {
-            switch item.kind {
-            case .prompt(let text, _): return has(text)
-            case .command(let name, let output): return has(name) || has(output)
-            case .text(let text), .thinking(let text): return has(text)
-            case .tool(let call): return has(call.name) || has(call.summary) || has(call.result?.text)
-            case .notice(let notice):
-                switch notice {
-                case .compacted(let summary): return has(summary)
-                case .task(_, _, let summary, _, let result, _): return has(summary) || has(result ?? "")
-                case .message(let from, let text): return has(from) || has(text)
-                case .error(let text), .info(let text), .hookFeedback(let text): return has(text)
-                case .goal(let goal): return has(goal.condition) || has(goal.reason)
-                case .reverted(_, let files): return files.contains { has($0.path) }
-                case .interrupted, .turnEnded, .agentsStopped: return false
-                }
-            }
-        }
-        switch self {
-        case .item(let item): return holds(item)
-        case .activity(_, let items): return items.contains(where: holds)
-        }
-    }
-
     /// The rows over which the time shows: the first with a time, then each
     /// that comes `gap` seconds or more after the row before it, or on
     /// another day.

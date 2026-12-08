@@ -12,13 +12,15 @@ struct MessageRow: View, Equatable {
     let folder: String
     /// A turn's last answer shows when it came, and Copy, under it.
     var answer: AnswerMark = .none
+    /// Find's place, when it is in this row.
+    var find: FindSpot?
 
     var body: some View {
         switch row {
         case .item(let item):
-            ItemView(item: item, size: size, answer: answer)
+            ItemView(item: item, size: size, answer: answer, find: find?.hit.item == item.id ? find : nil)
         case .activity(_, let items):
-            ActivityView(items: items, live: live, size: size, folder: folder)
+            ActivityView(items: items, live: live, size: size, folder: folder, find: find)
         }
     }
 }
@@ -53,33 +55,36 @@ private struct ItemView: View {
     let item: TranscriptItem
     let size: Double
     var answer: AnswerMark = .none
+    /// Find's place, when it is in this item.
+    var find: FindSpot?
 
     var body: some View {
         switch item.kind {
         case .prompt(let text, let images):
-            PromptBubble(text: text, images: images, pictures: item.pictures, size: size, id: item.id, time: item.time)
+            PromptBubble(text: text, images: images, pictures: item.pictures, size: size, id: item.id, time: item.time, find: find)
         case .command(let name, let output):
             VStack(alignment: .trailing, spacing: size * 0.45) {
-                CommandView(name: name, output: output, size: size)
+                CommandView(name: name, output: output, size: size, find: find)
                 RowTimeLabel(time: item.time, size: size)
             }
         case .text(let markdown):
             if answer == .none && item.pictures.isEmpty {
                 MarkdownView(markdown, size: size, wideTables: true)
+                    .findMark(find, .body)
                     .modifier(CopyOnHover(text: markdown, id: item.id, size: size))
             } else {
-                AnswerView(text: markdown, pictures: item.pictures, id: item.id, time: item.time, last: answer == .last, size: size)
+                AnswerView(text: markdown, pictures: item.pictures, id: item.id, time: item.time, last: answer == .last, size: size, find: find)
             }
         case .thinking(let text):
-            ThinkingView(text: text, size: size)
+            ThinkingView(text: text, size: size, find: find)
         case .tool(let call):
             switch call.name {
-            case "AskUserQuestion": AnsweredQuestions(call: call, size: size)
-            case "ExitPlanMode": PlanRow(call: call, size: size)
-            default: ToolRow(call: call, running: false, size: size, folder: "")
+            case "AskUserQuestion": AnsweredQuestions(call: call, size: size, find: find)
+            case "ExitPlanMode": PlanRow(call: call, size: size, find: find)
+            default: ToolRow(call: call, running: false, size: size, folder: "", find: find)
             }
         case .notice(let notice):
-            NoticeView(notice: notice, size: size)
+            NoticeView(notice: notice, size: size, find: find)
         }
     }
 }
@@ -136,6 +141,7 @@ private struct AnswerView: View {
     let time: Double?
     let last: Bool
     let size: Double
+    var find: FindSpot?
     @State private var hovering = false
 
     private var shown: Bool {
@@ -148,6 +154,7 @@ private struct AnswerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: size * 0.5) {
             MarkdownView(text, size: size, wideTables: true)
+                .findMark(find, .body)
             if !pictures.isEmpty {
                 DeliveredPictures(pictures: pictures, size: size)
                     .padding(.vertical, size * 0.75)
@@ -170,6 +177,7 @@ private struct AnsweredQuestions: View {
     @Environment(\.agentName) private var agentName
     let call: ToolCall
     let size: Double
+    var find: FindSpot?
 
     var body: some View {
         let questions = AskQuestion.list(call.input)
@@ -191,6 +199,7 @@ private struct AnsweredQuestions: View {
                 }
                 outcome(answered: !answers.isEmpty)
             }
+            .findMark(find, .body)
             .font(.system(size: size))
             .textSelection(.enabled)
             .padding(.horizontal, size * 1.2)
@@ -241,13 +250,16 @@ struct TrailingFraction: Layout {
 private struct PlanRow: View {
     let call: ToolCall
     let size: Double
-    @State private var open = false
+    var find: FindSpot?
+    @State private var opened = false
+    /// Opened by a click, or by Find to show the words found.
+    private var open: Bool { opened || find?.hit.part == .more }
 
     var body: some View {
         let plan = call.input["plan"]?.string ?? ""
         VStack(alignment: .leading, spacing: 8) {
             Button {
-                withAnimation(.snappy(duration: 0.2)) { open.toggle() }
+                withAnimation(.snappy(duration: 0.2)) { opened = !open }
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "chevron.right")
@@ -268,6 +280,7 @@ private struct PlanRow: View {
             .buttonStyle(.plain)
             if open {
                 MarkdownView(plan, size: size * 0.95)
+                    .findMark(find, .more)
                     .padding(.leading, size * 0.4)
             }
             if let note = call.result?.declined, !note.isEmpty {
@@ -489,6 +502,8 @@ struct PromptBubble: View {
     /// When it was sent.
     var time: Double?
     var queued = false
+    /// Find's place, when it is in this message.
+    var find: FindSpot?
     @State private var hovering = false
 
     private var actionsShown: Bool {
@@ -532,6 +547,7 @@ struct PromptBubble: View {
                         .lineSpacing(size * 0.3)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
+                        .findMark(find, .body)
                         .padding(.horizontal, size * 1.15)
                         .padding(.vertical, size * 0.72)
                     if queued {
@@ -589,18 +605,22 @@ private struct CommandView: View {
     let name: String
     let output: String?
     let size: Double
+    var find: FindSpot?
 
     var body: some View {
         TrailingFraction(fraction: 0.77) {
             VStack(alignment: .leading, spacing: size * 0.4) {
                 Label(name, systemImage: name.hasPrefix("!") ? "terminal" : "slash.circle")
                     .font(CodeFont.font(size * 0.92, family: codeFamily))
+                    .findMark(find, .body)
                 if let output, !output.isEmpty {
+                    // In full while Find shows words in it.
                     Text(output)
                         .font(CodeFont.font(size * 0.85, family: codeFamily))
                         .foregroundStyle(.secondary)
-                        .lineLimit(12)
+                        .lineLimit(find?.hit.part == .more ? nil : 12)
                         .textSelection(.enabled)
+                        .findMark(find, .more)
                 }
             }
             .padding(.horizontal, size * 1.15)
@@ -618,6 +638,8 @@ private struct ActivityView: View {
     let live: Bool
     let size: Double
     let folder: String
+    /// Find's place, when it is in one of the steps.
+    var find: FindSpot?
     @Environment(\.showsDetails) private var showsDetails
     @Environment(\.expandsDiffs) private var expandsDiffs
     /// Opened or closed by a click; else as ⌃O says.
@@ -627,7 +649,10 @@ private struct ActivityView: View {
     @State private var unfolded: Bool?
     #endif
     @State private var hovering = false
-    private var expanded: Bool { unfolded ?? showsDetails }
+    /// Open also while Find shows words in a step that only shows open.
+    private var expanded: Bool {
+        (unfolded ?? showsDetails) || find.map { spot in !folded.contains { $0.id == spot.hit.item } } == true
+    }
 
     /// The steps that show while the group is folded: the last two while
     /// the agent works, and its edits when Settings show diffs expanded.
@@ -670,11 +695,12 @@ private struct ActivityView: View {
             // While the agent works, its last steps show under the line.
             let shown: [TranscriptItem] = items.count <= 1 || expanded ? items : folded
             ForEach(shown) { item in
+                let spot = find?.hit.item == item.id ? find : nil
                 switch item.kind {
                 case .tool(let call):
-                    ToolRow(call: call, running: live && item.id == items.last?.id && call.result == nil, size: size, folder: folder)
+                    ToolRow(call: call, running: live && item.id == items.last?.id && call.result == nil, size: size, folder: folder, find: spot)
                 case .thinking(let text):
-                    ThinkingView(text: text, size: size)
+                    ThinkingView(text: text, size: size, find: spot)
                 default:
                     EmptyView()
                 }
@@ -771,10 +797,12 @@ private struct ThinkingView: View {
     @Environment(\.showsDetails) private var showsDetails
     let text: String
     let size: Double
+    /// Find's place, when it is in these words: they show.
+    var find: FindSpot?
     /// Opened or closed by a click; else as ⌃O says.
     @State private var opened: Bool?
     @State private var hovering = false
-    private var open: Bool { opened ?? showsDetails }
+    private var open: Bool { (opened ?? showsDetails) || find != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: size * 0.4) {
@@ -803,6 +831,7 @@ private struct ThinkingView: View {
                     .foregroundStyle(Color.primary.opacity(0.6))
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
+                    .findMark(find, .more)
                     .frame(maxWidth: size * 44, alignment: .leading)
                     .padding(.leading, size * 1.2 + 7)
             }
@@ -849,6 +878,8 @@ struct ToolRow: View {
     let running: Bool
     let size: Double
     let folder: String
+    /// Find's place, when it is in this step.
+    var find: FindSpot?
     /// Opened or closed by a click; else as ⌃O says, or Settings for an edit.
     #if DEBUG
     /// Debug hooks: rows drawn from now on start open (`tools-open:on`).
@@ -858,7 +889,8 @@ struct ToolRow: View {
     @State private var opened: Bool?
     #endif
     @State private var hovering = false
-    private var open: Bool { opened ?? (showsDetails || expandsDiffs && Self.showsChange(call)) }
+    /// Open also while Find shows words in its output.
+    private var open: Bool { (opened ?? (showsDetails || expandsDiffs && Self.showsChange(call))) || find?.hit.part == .more }
 
     /// An edit that went in, whose changed lines Settings can show at once.
     /// One declined or failed changed nothing: it stays shut.
@@ -884,6 +916,7 @@ struct ToolRow: View {
                             .font(phrase.code ? CodeFont.font(size * 0.92, family: codeFamily) : .system(size: size))
                             .lineLimit(1)
                             .truncationMode(.middle)
+                            .findMark(find, .body)
                     }
                     // How it went, right after what it did: at the far end of a wide pane it reads as no one's.
                     Group {
@@ -920,7 +953,7 @@ struct ToolRow: View {
                     .padding(.leading, size * 1.2 + 7)
             }
             if open {
-                ToolDetail(call: call, size: size, folder: folder)
+                ToolDetail(call: call, size: size, folder: folder, find: find)
                     .padding(.leading, size * 1.2 + 7)
             }
         }
@@ -941,12 +974,9 @@ struct ToolRow: View {
         .background(tint.opacity(0.12), in: .capsule)
     }
 
-    /// Paths under the session's folder or the home folder, shortened.
+    /// Paths under the session's folder or the home folder, shortened, as Find reads them.
     private func short(_ s: String) -> String {
-        if !folder.isEmpty, s.hasPrefix(folder + "/") { return String(s.dropFirst(folder.count + 1)) }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        if s.hasPrefix(home + "/") { return "~" + s.dropFirst(home.count) }
-        return s.replacingOccurrences(of: "\n", with: " ")
+        Find.short(s, folder: folder, home: FileManager.default.homeDirectoryForCurrentUser.path)
     }
 
     /// What a step did, in the Codex app's words: `Ran` and the command,
@@ -1021,6 +1051,8 @@ private struct ToolDetail: View {
     let call: ToolCall
     let size: Double
     let folder: String
+    /// Find's place, when it is in the output.
+    var find: FindSpot?
 
     var body: some View {
         if call.name == "Agent" || call.name == "Task" {
@@ -1040,10 +1072,11 @@ private struct ToolDetail: View {
             }
             SubagentSteps(call: call, size: size, folder: folder)
             if let result = call.result, result.agent?.background != true {
-                let reply = Self.agentReply(result.text)
+                let reply = ToolCall.agentReply(result.text)
                 if !reply.isEmpty {
                     caption("Reply")
                     MarkdownView(reply, size: size * 0.92)
+                        .findMark(find, .more)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
                         .background(result.isError ? Color.orange.opacity(0.08) : Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))
@@ -1060,21 +1093,15 @@ private struct ToolDetail: View {
             .padding(.bottom, -4)
     }
 
-    /// A sub-agent's answer without the lines Claude Code adds for Claude
-    /// (`agentId: … (use SendMessage…)`, `<usage>…</usage>`).
-    static func agentReply(_ text: String) -> String {
-        var t = text
-        if let r = t.range(of: "\nagentId: ", options: .backwards) { t = String(t[..<r.lowerBound]) }
-        if let r = t.range(of: "<usage>", options: .backwards) { t = String(t[..<r.lowerBound]) }
-        return t.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     private var tool: some View {
         VStack(alignment: .leading, spacing: 6) {
             input
             if let result = call.result {
-                if !result.text.isEmpty, !Self.saysOnlyDone(call) {
-                    Monospaced(text: result.text, maxLines: 40, total: result.lines, size: size, tint: result.isError ? .orange : nil)
+                if !result.text.isEmpty, !call.saysOnlyDone {
+                    // Down to the words Find shows, when they come later.
+                    let lines = find?.hit.part == .more ? max(40, (find?.hit.line ?? 0) + 8) : 40
+                    Monospaced(text: result.text, maxLines: lines, total: result.lines, size: size, tint: result.isError ? .orange : nil)
+                        .findMark(find, .more)
                 }
                 if !result.pictures.isEmpty {
                     ResultPictures(pictures: result.pictures, size: size)
@@ -1088,19 +1115,6 @@ private struct ToolDetail: View {
                     .font(.system(size: size * 0.85))
                     .foregroundStyle(.secondary)
             }
-        }
-    }
-
-    /// A result that only says it went in ("The file … has been updated
-    /// successfully.", "Todos have been modified successfully…"): the change
-    /// or the list above says more.
-    static func saysOnlyDone(_ call: ToolCall) -> Bool {
-        guard let result = call.result, !result.isError else { return false }
-        let t = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch call.name {
-        case "Edit", "MultiEdit", "Write", "NotebookEdit": return t.hasPrefix("The file ") || t.hasPrefix("File created successfully")
-        case "TodoWrite": return t.hasPrefix("Todos have been modified successfully")
-        default: return false
         }
     }
 
@@ -1528,11 +1542,15 @@ struct RevertedNotice: View {
 struct NoticeView: View {
     let notice: Notice
     let size: Double
+    /// Find's place, when it is in this notice.
+    var find: FindSpot?
     #if DEBUG
-    @State private var open = ToolRow.debugOpen
+    @State private var opened = ToolRow.debugOpen
     #else
-    @State private var open = false
+    @State private var opened = false
     #endif
+    /// Opened by a click, or by Find to show the words found.
+    private var open: Bool { opened || find?.hit.part == .more }
 
     var body: some View {
         switch notice {
@@ -1540,11 +1558,12 @@ struct NoticeView: View {
             VStack(spacing: 6) {
                 centered(Label("Conversation compacted", systemImage: "rectangle.compress.vertical"))
                 if let summary, !summary.isEmpty {
-                    Button(open ? "Hide Summary" : "Show Summary") { open.toggle() }
+                    Button(open ? "Hide Summary" : "Show Summary") { opened = !open }
                         .buttonStyle(.link)
                         .font(.system(size: size * 0.85))
                     if open {
                         MarkdownView(summary, size: size * 0.9)
+                            .findMark(find, .more)
                             .padding(10)
                             .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))
                     }
@@ -1556,14 +1575,16 @@ struct NoticeView: View {
             VStack(spacing: 6) {
                 centered(Label((summary.isEmpty ? "Background task done" : summary) + (ms.map { " · " + Self.duration($0) } ?? ""),
                                systemImage: status == "completed" ? "checkmark.circle" : status == "failed" ? "xmark.octagon"
-                                   : ["stopped", "killed"].contains(status) ? "stop.circle" : "gearshape.2"))
+                                   : ["stopped", "killed"].contains(status) ? "stop.circle" : "gearshape.2")
+                        .findMark(find, .body))
                 // What the task handed back to Claude.
                 if let result {
-                    Button(open ? "Hide Result" : "Show Result") { open.toggle() }
+                    Button(open ? "Hide Result" : "Show Result") { opened = !open }
                         .buttonStyle(.link)
                         .font(.system(size: size * 0.85))
                     if open {
                         MarkdownView(result, size: size * 0.9)
+                            .findMark(find, .more)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
                             .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))
@@ -1573,7 +1594,7 @@ struct NoticeView: View {
         case .message(let from, let text):
             VStack(alignment: .leading, spacing: 6) {
                 Button {
-                    open.toggle()
+                    opened = !open
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "envelope")
@@ -1590,6 +1611,7 @@ struct NoticeView: View {
                 .buttonStyle(.plain)
                 if open {
                     MarkdownView(text, size: size * 0.95)
+                        .findMark(find, .more)
                 }
             }
             .padding(10)
@@ -1599,25 +1621,28 @@ struct NoticeView: View {
                 .font(.system(size: size * 0.9))
                 .foregroundStyle(.readable(.red))
                 .textSelection(.enabled)
+                .findMark(find, .body)
         case .info(let text):
             Text(text)
                 .font(.system(size: size * 0.85))
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
+                .findMark(find, .body)
         case .turnEnded(let ms):
             // A turn that ended on a question or a step: its answer didn't fold it.
             TurnHeader(text: "Worked for \(TurnHeader.duration(ms))", size: size, ruled: true)
         case .goal(let goal):
-            GoalNotice(goal: goal, size: size)
+            GoalNotice(goal: goal, size: size, find: find)
         case .agentsStopped:
             EmptyView()
         case .reverted(let messages, let files):
             RevertedNotice(messages: messages, files: files, size: size)
+                .findMark(find, .body)
         case .hookFeedback(let text):
             VStack(spacing: 6) {
                 centered(Label("A Stop hook sent Claude back to work", systemImage: "arrow.uturn.backward.circle"))
-                Button(open ? "Hide Feedback" : "Show Feedback") { open.toggle() }
+                Button(open ? "Hide Feedback" : "Show Feedback") { opened = !open }
                     .buttonStyle(.link)
                     .font(.system(size: size * 0.85))
                 if open {
@@ -1626,6 +1651,7 @@ struct NoticeView: View {
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
+                        .findMark(find, .more)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
                         .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))
@@ -1661,11 +1687,14 @@ struct NoticeView: View {
 private struct GoalNotice: View {
     let goal: GoalStatus
     let size: Double
+    var find: FindSpot?
     #if DEBUG
-    @State private var open = ToolRow.debugOpen
+    @State private var opened = ToolRow.debugOpen
     #else
-    @State private var open = false
+    @State private var opened = false
     #endif
+    /// Opened by a click, or by Find to show the words found.
+    private var open: Bool { opened || find != nil }
 
     var body: some View {
         let failed = goal.state == .failed
@@ -1686,7 +1715,7 @@ private struct GoalNotice: View {
             .font(.system(size: size * 0.82))
             .help("Goal: \(goal.condition)")
             if goal.reason != nil, !failed {
-                Button(open ? "Hide Why" : "Why?") { open.toggle() }
+                Button(open ? "Hide Why" : "Why?") { opened = !open }
                     .buttonStyle(.link)
                     .font(.system(size: size * 0.82))
             }
@@ -1699,6 +1728,7 @@ private struct GoalNotice: View {
                         .textSelection(.enabled)
                     MarkdownView(reason, size: size * 0.88)
                 }
+                .findMark(find, .more)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
                 .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: 10))

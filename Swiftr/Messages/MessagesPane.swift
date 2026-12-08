@@ -129,8 +129,10 @@ private struct MessageList: View {
     /// Find (⌘F): the words, the rows that hold them, the one shown.
     @State private var finding = false
     @State private var query = ""
-    @State private var matches: [String] = []
+    @State private var hits: [FindHit] = []
     @State private var matchIndex = 0
+    /// The occurrence shown, which its row marks and scrolls to.
+    @State private var spot: FindSpot?
     /// A row just brought into view from elsewhere (the background list), marked a moment.
     @State private var flashed: String?
     /// A quoted passage just brought into view, marked a moment where it came from.
@@ -180,7 +182,7 @@ private struct MessageList: View {
         scroller
             .overlay(alignment: .top) {
                 if finding {
-                    FindBar(query: $query, count: matches.count, index: matchIndex, size: size, focused: $findFocused,
+                    FindBar(query: $query, count: hits.count, index: matchIndex, size: size, focused: $findFocused,
                             step: { step($0) }, close: closeFind)
                         .padding(.top, 10)
                         .padding(.horizontal, 16)
@@ -239,19 +241,20 @@ private struct MessageList: View {
         let open = working || status?.state == "blocked"
         let pieces = turns.pieces(shownRows, openEnd: open)
         let lastTurn = pieces.last { if case .turn = $0 { true } else { false } }?.id
-        let found = finding && matches.indices.contains(matchIndex) ? matches[matchIndex] : nil
+        // A long message shows in its folded turn: Find leaves the turn folded.
+        let found = finding ? spot.flatMap { $0.shownFolded ? nil : $0.hit.row } : nil
         let reveal = [found, flashed, marked?.row].compactMap { $0 }
         return VStack(alignment: .leading, spacing: ChatStyle.gap(size)) {
             top
             ForEach(pieces) { piece in
                 switch piece {
                 case .row(let row):
-                    rowView(row, found: found)
+                    rowView(row)
                 case .turn(let turn):
                     TurnView(turn: turn, size: size, folder: folder, reveal: reveal) { row in
-                        rowView(row, found: found)
+                        rowView(row)
                     } answer: { row in
-                        rowView(row, found: found, answer: turn.id == lastTurn ? .last : .answer)
+                        rowView(row, answer: turn.id == lastTurn ? .last : .answer)
                     }
                 }
             }
@@ -281,11 +284,12 @@ private struct MessageList: View {
         }
     }
 
-    private func rowView(_ row: TranscriptRow, found: String?, answer: AnswerMark = .none) -> some View {
-        MessageRow(row: row, live: working && row.id == feed.rows.last?.id, size: size, folder: folder, answer: answer)
+    private func rowView(_ row: TranscriptRow, answer: AnswerMark = .none) -> some View {
+        MessageRow(row: row, live: working && row.id == feed.rows.last?.id, size: size, folder: folder, answer: answer,
+                   find: finding && spot?.hit.row == row.id ? spot : nil)
             .equatable()
             .background {
-                if row.id == found || row.id == flashed { FoundMark() }
+                if row.id == flashed { FoundMark() }
                 if let marked, marked.row == row.id, !Self.inBubble(row) { passageMark(marked) }
             }
             // A bubble's color would hide it behind: over the words there.
@@ -373,42 +377,42 @@ private struct MessageList: View {
         // doesn't take it from a field someone types in.
         findFocused = false
         finding = false
-        matches = []
+        hits = []
+        spot = nil
         DispatchQueue.main.async { model.requestFocus() }
     }
 
-    /// The rows that hold the words; the newest shown first, or the same
-    /// one kept when rows come.
+    /// Each place the words show; the last one shown first, or the same one
+    /// kept when rows come.
     private func search(fromEnd: Bool) {
-        let shown = matches.indices.contains(matchIndex) ? matches[matchIndex] : nil
+        let shown = spot?.hit
         let words = query.trimmingCharacters(in: .whitespaces)
-        matches = words.isEmpty ? [] : feed.rows.filter { $0.contains(words) }.map(\.id)
-        if !fromEnd, let shown, let same = matches.firstIndex(of: shown) {
+        hits = words.isEmpty ? [] : Find.hits(words, in: feed.rows, folder: folder)
+        if !fromEnd, let shown, let same = hits.firstIndex(of: shown) {
             matchIndex = same
         } else {
-            matchIndex = max(0, matches.count - 1)
+            matchIndex = max(0, hits.count - 1)
             reveal()
         }
     }
 
-    /// The next match (`by` 1) or the one before (-1), round the ends.
+    /// The next one (`by` 1) or the one before (-1), round the ends.
     private func step(_ by: Int) {
-        guard !matches.isEmpty else { return }
-        matchIndex = (matchIndex + by + matches.count) % matches.count
+        guard !hits.isEmpty else { return }
+        matchIndex = (matchIndex + by + hits.count) % hits.count
         reveal()
     }
 
-    /// Brings the match shown into view, drawing older rows when it is among them.
+    /// Shows the place found: draws older rows when its row is among them,
+    /// and opens what holds it; its row's mark scrolls to the words.
     private func reveal() {
-        guard matches.indices.contains(matchIndex), let at = feed.rows.firstIndex(where: { $0.id == matches[matchIndex] }) else { return }
-        let id = matches[matchIndex]
+        guard hits.indices.contains(matchIndex) else { spot = nil; return }
+        let hit = hits[matchIndex]
+        guard let at = feed.rows.firstIndex(where: { $0.id == hit.row }) else { spot = nil; return }
         let needed = feed.rows.count - at + 8
         if needed > limit { limit = needed }
-        Task { @MainActor in
-            // Once the rows it needs are drawn.
-            await Task.yield()
-            withAnimation(.snappy(duration: 0.3)) { position.scrollTo(id: id, anchor: .center) }
-        }
+        spot = FindSpot(hit: hit, query: query.trimmingCharacters(in: .whitespaces),
+                        shownFolded: TurnFold.staysInView(feed.rows[at]))
     }
 
     /// Brings the row of the call a notice names into view and marks it a moment.
@@ -712,7 +716,8 @@ private enum KeptInView: Identifiable {
     }
 }
 
-/// The row Find shows, marked as macOS marks what it finds.
+/// A row brought into view (a call a notice names, a passage quoted),
+/// marked a moment as macOS marks what it finds.
 private struct FoundMark: View {
     var body: some View {
         RoundedRectangle(cornerRadius: 12)
@@ -722,7 +727,7 @@ private struct FoundMark: View {
     }
 }
 
-/// Find in the conversation: the words, how many rows hold them, and
+/// Find in the conversation: the words, how many times they show, and
 /// buttons to go from one to the next. Return goes to the next, Shift-Return
 /// to the one before, Esc closes.
 private struct FindBar: View {

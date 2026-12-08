@@ -14,6 +14,7 @@ import SwiftUI
 ///   | "pin-tab:on|off" | "pin-tab:tb…=on|off" | "pin-agent:t3=on|off" | "rename-agent:t3" | "move-tab:2"
 ///   | "history:back" | "history:forward" (Back and Forward, through the tabs shown before)
 ///   | "mouse-button:3" | "mouse-button:4" (a mouse's Back and Forward side buttons, pressed over the window)
+///   | "mouse-button:2:x,y" | "mouse-button:2:x,y:x2,y2" (the middle button at x,y, let go there or at x2,y2)
 ///   | "machine-menu:server=Icon/Mac mini" | "machine-name:server=Hetzner"
 ///   | "space-icon:star" | "space-image:/path/logo.png" | "menu-at:x,y" | "select-at:x,y"
 ///   | "header-views:server" | "chevron:server" | "agents:fold|open" | "agents-chevron" | "burst:name:N:ms:command"
@@ -478,17 +479,24 @@ enum DebugHooks {
         case "mouse-button":
             // mouse-button:3 (a mouse's Back side button) or mouse-button:4 (Forward):
             // its press and release over the window's middle, through NSApp as real
-            // ones go, event monitors too.
-            if let window = mainWindow, let number = UInt32(parts.last ?? ""), let button = CGMouseButton(rawValue: number),
+            // ones go, event monitors too. mouse-button:2:x,y (the middle button)
+            // at x,y points from the window's top left; mouse-button:2:x,y:x2,y2
+            // lets it go at x2,y2.
+            let spec = (parts.count > 1 ? parts[1] : "").split(separator: ":").map(String.init)
+            if let window = mainWindow, let number = UInt32(spec.first ?? ""), let button = CGMouseButton(rawValue: number),
                let windowField = CGEventField(rawValue: 51)
             {
-                let inWindow = NSPoint(x: window.frame.width / 2, y: window.frame.height / 2)
-                let onScreen = window.convertPoint(toScreen: inWindow)
+                func point(_ i: Int) -> NSPoint {
+                    let xy = i < spec.count ? spec[i].split(separator: ",").compactMap { Double($0) } : []
+                    return xy.count == 2 ? NSPoint(x: xy[0], y: window.frame.height - xy[1])
+                        : NSPoint(x: window.frame.width / 2, y: window.frame.height / 2)
+                }
                 let top = NSScreen.screens.first?.frame.maxY ?? 0
                 typealias SetWindowLocation = @convention(c) (CGEvent, CGPoint) -> Void
                 let setWindowLocation = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGEventSetWindowLocation")
                     .map { unsafeBitCast($0, to: SetWindowLocation.self) }
-                for type in [CGEventType.otherMouseDown, .otherMouseUp] {
+                for (type, inWindow) in [(CGEventType.otherMouseDown, point(1)), (.otherMouseUp, point(spec.count > 2 ? 2 : 1))] {
+                    let onScreen = window.convertPoint(toScreen: inWindow)
                     guard let cg = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: onScreen.x, y: top - onScreen.y), mouseButton: button)
                     else { continue }
                     cg.setIntegerValueField(windowField, value: Int64(window.windowNumber))
@@ -1915,6 +1923,7 @@ enum DebugHooks {
         out["unseen"] = ["agents": model.alerts.unseen.addresses.sorted(), "dockBadge": NSApp.dockTile.badgeLabel ?? "",
                          "shown": model.prefs.showsDockCount] as [String: Any]
         out["hit"] = lastHit
+        out["middleClickAreas"] = MiddleClick.debugAreas
         var reading = ReadAloud.shared.debugState
         reading["readingID"] = ReadAloud.shared.readingID ?? ""
         // The voices Settings offers, best first, as this app sees them.

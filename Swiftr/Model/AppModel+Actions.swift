@@ -416,8 +416,10 @@ extension AppModel {
     }
 
     /// Closes a pane: its terminal first, then the pane (herdr-app does the same).
-    func closePane(_ paneID: String? = nil) {
-        guard let space = activeSpace, let tab = activeTab(in: space), let pane = paneID ?? focusedPane(in: tab, of: space),
+    /// A pane of the shown tab, or of `place`'s tab, shown or not.
+    func closePane(_ paneID: String? = nil, in place: TerminalPlace? = nil) {
+        guard let space = place?.space ?? activeSpace, let tab = place?.tab ?? activeTab(in: space),
+              let pane = paneID ?? focusedPane(in: tab, of: space),
               let c = connection, let slot = slots[space.machine] else { return }
         let address = tab.root.find(pane)?.terminal.map { qualify($0, on: space.machine) }
         if let address, !confirmClose("this pane", addresses: [address]) { return }
@@ -438,6 +440,18 @@ extension AppModel {
             } catch {
                 report(error)
             }
+        }
+    }
+
+    /// Closes an agent from its sidebar row, without showing it: its pane,
+    /// or its tab when that pane is all the tab holds.
+    func closeAgent(_ address: String) {
+        // Where it is now: the row that asked may be older.
+        guard let place = place(of: address) else { return }
+        if place.tab.root.blocks.count > 1 {
+            closePane(place.pane, in: place)
+        } else {
+            closeTab(place.tab.id, in: place.space)
         }
     }
 

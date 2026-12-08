@@ -127,8 +127,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // A mouse's side buttons: Back and Forward, as in a browser. The
         // press acts; its release goes with it, or a terminal that reads
-        // the mouse would get half a click.
+        // the mouse would get half a click. The middle button, the wheel,
+        // closes the tab or agent it clicks (`onMiddleClick`); elsewhere it
+        // goes on, to a terminal that reads it.
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.otherMouseDown, .otherMouseUp]) { [weak self] event in
+            if event.buttonNumber == 2 { return MiddleClick.take(event) ? nil : event }
             guard let model = self?.model, event.buttonNumber == 3 || event.buttonNumber == 4,
                   let window = event.window, Self.isMainWindow(window), window.attachedSheet == nil
             else { return event }

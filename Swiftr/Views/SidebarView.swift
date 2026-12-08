@@ -569,6 +569,114 @@ final class DebugMarkView: NSView {
 }
 #endif
 
+extension View {
+    /// A click of the mouse's middle button, the wheel, on this view runs
+    /// `action`, as a browser closes a tab with it. In the sidebar the
+    /// whole row counts.
+    func onMiddleClick(_ action: @escaping () -> Void) -> some View {
+        background(MiddleClick(action: action))
+    }
+}
+
+/// What `onMiddleClick` puts under a view. It takes no clicks itself: the
+/// app's mouse monitor hands `take` each press and release of the middle
+/// button, and that finds the mark under the pointer.
+struct MiddleClick: NSViewRepresentable {
+    let action: () -> Void
+
+    func makeNSView(context: Context) -> Mark {
+        let view = Mark()
+        view.action = action
+        return view
+    }
+
+    func updateNSView(_ view: Mark, context: Context) {
+        view.action = action
+    }
+
+    final class Mark: NSView {
+        var action: () -> Void = {}
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { MiddleClick.marks.add(self) }
+        }
+    }
+
+    /// The marks put in a window; one gone drops out by itself.
+    private static let marks = NSHashTable<Mark>.weakObjects()
+    /// The press went down on a mark: its release is ours too.
+    private static var held = false
+    private static weak var pressed: Mark?
+
+    /// A press or release of the middle button: true when it is a mark's,
+    /// a press on one or the release after it, wherever that lands (the
+    /// tabs move once one goes). The release over the mark the press was on
+    /// runs the action, as in a browser: sliding off calls it off, and an
+    /// alert the action opens doesn't swallow the release.
+    static func take(_ event: NSEvent) -> Bool {
+        if event.type == .otherMouseDown {
+            pressed = mark(at: event)
+            held = pressed != nil
+            return held
+        }
+        guard held else { return false }
+        held = false
+        let down = pressed
+        pressed = nil
+        if let down, mark(at: event) === down { down.action() }
+        return true
+    }
+
+    /// The mark under the event's pointer, when what a click there would
+    /// reach lies in its row (a sidebar row counts whole), or, out of the
+    /// sidebar, in the window's content: rows scrolled under the toolbar's
+    /// buttons are hidden by them.
+    private static func mark(at event: NSEvent) -> Mark? {
+        let point = event.locationInWindow
+        guard let window = event.window, window.attachedSheet == nil, NSApp.modalWindow == nil,
+              let root = window.contentView?.superview, let hit = root.hitTest(point) else { return nil }
+        return marks.allObjects.first { mark in
+            guard mark.window === window, !mark.isHiddenOrHasHiddenAncestor, area(of: mark).contains(point) else { return false }
+            let base = row(of: mark) ?? window.contentView ?? root
+            return hit === base || hit.isDescendant(of: base)
+        }
+    }
+
+    private static func row(of mark: Mark) -> NSTableRowView? {
+        sequence(first: mark as NSView, next: \.superview).lazy.compactMap { $0 as? NSTableRowView }.first
+    }
+
+    /// Where a mark takes a middle click, in its window's points: its
+    /// sidebar row whole, else its own frame, cut to the scroll view it sits
+    /// in. Not `visibleRect`: inside SwiftUI's views it gave the whole strip.
+    private static func area(of mark: Mark) -> NSRect {
+        let view: NSView = row(of: mark) ?? mark
+        var area = view.convert(view.bounds, to: nil)
+        if let clip = view.enclosingScrollView?.contentView {
+            area = area.intersection(clip.convert(clip.bounds, to: nil))
+        }
+        return area
+    }
+
+    #if DEBUG
+    /// Where each shown mark takes a middle click: x, y, width, height in
+    /// points from the window's top left; `row` when it is a sidebar row's.
+    static var debugAreas: [[String: Any]] {
+        marks.allObjects.compactMap { mark -> [String: Any]? in
+            guard let window = mark.window, !mark.isHiddenOrHasHiddenAncestor else { return nil }
+            let r = area(of: mark)
+            guard !r.isEmpty else { return nil }
+            return ["frame": [r.minX, window.frame.height - r.maxY, r.width, r.height].map { Double(($0 * 10).rounded() / 10) },
+                    "row": row(of: mark) != nil]
+        }
+        .sorted { ($0["frame"] as! [Double])[1] < ($1["frame"] as! [Double])[1] }
+    }
+    #endif
+}
+
 struct MachineHeader: View {
     @Environment(AppModel.self) private var model
     let machine: MachineItem
@@ -1100,6 +1208,7 @@ struct TabRow: View {
         // The whole row's height: the button shows wherever the pointer is on it.
         .frame(maxHeight: .infinity)
         .contentShape(.rect)
+        .onMiddleClick { model.closeTab(tab.id, in: space) }
         .onHover { over in
             #if DEBUG
             if DebugHover.shared.holds { return }
@@ -1291,12 +1400,18 @@ struct AgentRow: View {
         }
         // What it said last, which the row no longer shows.
         .help(agent.status?.message ?? "")
+        .onMiddleClick { model.closeAgent(agent.address) }
         .contextMenu {
             // Its tab's: an agent is pinned and named with its tab.
             if let place {
                 TabMenuItems(space: place.space, tab: place.tab, addresses: [agent.address])
             }
             SleepMenuItems(addresses: [agent.address], divider: place != nil)
+            // As the middle click: its pane, or its tab when it is alone there.
+            if place != nil {
+                Divider()
+                Button("Close Agent", role: .destructive) { model.closeAgent(agent.address) }
+            }
         }
     }
 

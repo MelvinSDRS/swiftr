@@ -600,6 +600,8 @@ struct TabChip: View {
         .background(Color.primary.opacity(!active && hovering ? 0.07 : 0), in: .capsule)
         .contentShape(.capsule)
         .onHover { hovering = $0 }
+        // Closed where it is, as a browser does: not shown first.
+        .onMiddleClick { model.closeTab(tab.id, in: space) }
         // Shown at the first click; the second of a double click renames it.
         // A double-tap gesture would hold each click back for the
         // double-click time, half a second, to rule out a second one.

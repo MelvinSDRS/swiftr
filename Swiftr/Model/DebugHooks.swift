@@ -893,6 +893,11 @@ enum DebugHooks {
             case "reveal": NotificationCenter.default.post(name: .swiftrRevealQuote, object: a, userInfo: ["quote": rest.count > 1 ? rest[1] : ""])
             default: debugActions.append("quote: \(rest.first ?? "-")?")
             }
+        case "reveal-call":
+            // reveal-call:<tool call id>: the focused conversation shows that call's row, as a click on a notice naming it.
+            if let a = model.focusedAddress, parts.count > 1 {
+                NotificationCenter.default.post(name: .swiftrReveal, object: a, userInfo: ["call": parts[1]])
+            }
         case "field":
             // field:submit|up|down|tab|right|backtab|enter|escape: what that key does in the focused Claude's field;
             // field:drop:/a/file: that file dropped on it.
@@ -1998,6 +2003,16 @@ enum DebugHooks {
         out["passageMark"] = PassageMark.debugLast
         // Where Find's last mark went (⌘F).
         out["findMark"] = FindMark.debugLast
+        // The widest scroll view shown, the conversation's: where it is, its rows' height, the room over and under them.
+        if let root = mainWindow?.contentView,
+           let scroll = views(of: NSScrollView.self, in: root).filter({ !$0.isHiddenOrHasHiddenAncestor })
+               .max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height })
+        {
+            let shown = scroll.contentView.bounds
+            out["conversationScroll"] = ["y": shown.minY, "height": shown.height, "rows": scroll.documentView?.frame.height ?? 0,
+                                         "insetTop": scroll.contentInsets.top, "insetBottom": scroll.contentInsets.bottom,
+                                         "kind": String(describing: type(of: scroll))]
+        }
         out["actions"] = debugActions
         model.alerts.refreshDebugCenter()
         out["firstResponder"] = NSApp.keyWindow?.firstResponder.map { String(describing: type(of: $0)) } ?? ""

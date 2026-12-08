@@ -75,7 +75,7 @@ struct FindMark: NSViewRepresentable {
                 guard window != nil, let list = listView, let document = list.documentView else { continue }
                 let found = find(spot)
                 // Texts drawn only once on screen come after the list brings their row.
-                if found == nil, attempt == 4 { bringIntoView(bounds, of: list) }
+                if found == nil, attempt == 4 { ConversationScroll.bring(bounds, from: self, in: list) }
                 let at = document.convert(bounds, from: self)
                 defer { last = at }
                 guard let found, found.exact || attempt >= 10, at == last else { continue }
@@ -87,7 +87,7 @@ struct FindMark: NSViewRepresentable {
             marked = true
             needsDisplay = true
             let union = lines.reduce(CGRect.null) { $0.union($1) }
-            bringIntoView(union.isNull ? bounds : union, of: list)
+            ConversationScroll.bring(union.isNull ? bounds : union, from: self, in: list)
             #if DEBUG
             FindMark.debugLast = lines.isEmpty ? "whole \(Int(bounds.width))x\(Int(bounds.height))"
                 : "\(exactly ? "exact" : "last drawn") occurrence \(spot.hit.ordinal), \(lines.count) lines (\(Marker.debugLines)) at \(lines.map { "\($0.integral)" }.joined(separator: " "))"
@@ -145,17 +145,13 @@ struct FindMark: NSViewRepresentable {
             return lines.map { convert($0, from: view) }
         }
 
-        /// The lines of `range` in `view`, in its points, on the lines the
-        /// view itself breaks its words on: TextKit, laying the whole text out
-        /// again, can keep a word on the line before (as many lines, a word's
-        /// place off on the next). Each line's words laid out alone give
-        /// where the range starts and ends on it. Else as a quote's mark.
+        /// The lines of `range` in `view`, in its points (see `TextLines`).
         static func lines(of range: NSRange, in view: NSView) -> [CGRect] {
-            let exact = onTheViewsLines(range, in: view)
+            let exact = TextLines.onTheViewsLines(range, in: view)
             #if DEBUG
             debugLines = exact == nil ? "TextKit's lines" : "the view's lines"
             #endif
-            return exact ?? SelectionWatch.Watcher.lines(of: range, in: view)
+            return exact ?? TextLines.relaid(range, in: view)
         }
 
         #if DEBUG
@@ -163,90 +159,8 @@ struct FindMark: NSViewRepresentable {
         static var debugLines = "-"
         #endif
 
-        private static func onTheViewsLines(_ range: NSRange, in view: NSView) -> [CGRect]? {
-            let count = view.accessibilityNumberOfCharacters()
-            guard count > 0, range.length > 0, NSMaxRange(range) <= count,
-                  let text = view.accessibilityAttributedString(for: NSRange(location: 0, length: count)), text.length == count
-            else { return nil }
-            let b = view.bounds
-            // The lines' tops and heights: the whole text at the view's width.
-            let storage = NSTextStorage(attributedString: text)
-            let layout = NSLayoutManager()
-            let container = NSTextContainer(size: CGSize(width: b.width + 1, height: .greatestFiniteMagnitude))
-            container.lineFragmentPadding = 0
-            layout.addTextContainer(container)
-            storage.addLayoutManager(layout)
-            layout.ensureLayout(for: container)
-            var fragments: [CGRect] = []
-            layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { rect, _, _, _, _ in fragments.append(rect) }
-            let first = view.accessibilityLine(for: range.location)
-            let last = view.accessibilityLine(for: NSMaxRange(range) - 1)
-            guard fragments.count == view.accessibilityLine(for: count - 1) + 1, first >= 0, last >= first, last < fragments.count
-            else { return nil }
-            var rects: [CGRect] = []
-            for line in first ... last {
-                let words = view.accessibilityRange(forLine: line)
-                guard words.location != NSNotFound, words.length > 0, NSMaxRange(words) <= count else { return nil }
-                let part = NSIntersectionRange(range, words)
-                guard part.length > 0 else { continue }
-                // The line alone, unwrapped: where the part starts and ends on it.
-                let alone = NSTextStorage(attributedString: text.attributedSubstring(from: words))
-                let lineLayout = NSLayoutManager()
-                let lineContainer = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
-                lineContainer.lineFragmentPadding = 0
-                lineLayout.addTextContainer(lineContainer)
-                alone.addLayoutManager(lineLayout)
-                let glyphs = lineLayout.glyphRange(forCharacterRange: NSRange(location: part.location - words.location, length: part.length),
-                                                   actualCharacterRange: nil)
-                let x = lineLayout.boundingRect(forGlyphRange: glyphs, in: lineContainer)
-                var row = fragments[line]
-                // A line that isn't the last ends with the spacing under it: not the words'.
-                let spacing = (storage.attribute(.paragraphStyle, at: part.location, effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing ?? 0
-                if line < fragments.count - 1, row.height > spacing { row.size.height -= spacing }
-                rects.append(CGRect(x: row.minX + x.minX, y: row.minY, width: x.width, height: row.height))
-            }
-            guard !rects.isEmpty else { return nil }
-            return rects.compactMap { rect in
-                var line = rect.intersection(CGRect(origin: .zero, size: b.size))
-                guard !line.isNull else { return nil }
-                // TextKit's points run down from the top, as a flipped view's.
-                if !view.isFlipped { line.origin.y = b.height - line.maxY }
-                return line.offsetBy(dx: b.minX, dy: b.minY)
-            }
-        }
-
-        /// The conversation's scroll view: the outermost one around this view.
-        private var listView: NSScrollView? {
-            var list: NSScrollView?
-            var view = superview
-            while let v = view {
-                if let scroll = v as? NSScrollView { list = scroll }
-                view = v.superview
-            }
-            return list
-        }
-
-        /// Scrolls the list so that `rect` (in this view's points) is in the
-        /// middle of what shows over the field, unless it shows well already;
-        /// what is taller than most of it, from its top.
-        private func bringIntoView(_ rect: CGRect, of list: NSScrollView) {
-            let clip = list.contentView
-            guard clip.isFlipped else { return }
-            let target = clip.convert(rect, from: self)
-            let shown = clip.bounds
-            let top = shown.minY + list.contentInsets.top
-            let height = shown.height - list.contentInsets.top - list.contentInsets.bottom
-            guard height > 0 else { return }
-            let margin = height * 0.15
-            if target.minY >= top + margin, target.maxY <= top + height - margin { return }
-            let y = target.height > height * 0.7
-                ? target.minY - list.contentInsets.top - margin
-                : target.midY - list.contentInsets.top - height / 2
-            let origin = clip.constrainBoundsRect(CGRect(x: shown.minX, y: y, width: shown.width, height: shown.height)).origin
-            guard abs(origin.y - shown.minY) > 0.5 else { return }
-            clip.scroll(to: origin)
-            list.reflectScrolledClipView(clip)
-        }
+        /// The conversation's scroll view.
+        private var listView: NSScrollView? { ConversationScroll.list(around: self) }
 
         override func setFrameSize(_ newSize: NSSize) {
             super.setFrameSize(newSize)

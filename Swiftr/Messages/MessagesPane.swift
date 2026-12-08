@@ -135,6 +135,8 @@ private struct MessageList: View {
     @State private var matchIndex = 0
     /// The occurrence shown, which its row marks and scrolls to.
     @State private var spot: FindSpot?
+    /// Find's bar, from the rows' top: the AppKit list leaves that room over them.
+    @State private var findBarHeight: CGFloat = 0
     /// A row just brought into view from elsewhere (the background list), marked a moment.
     @State private var flashed: String?
     /// A quoted passage just brought into view, marked a moment where it came from.
@@ -197,6 +199,8 @@ private struct MessageList: View {
                             step: { step($0) }, close: closeFind)
                         .padding(.top, 10)
                         .padding(.horizontal, 16)
+                        // The first row can then scroll out from under it.
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { findBarHeight = $0 }
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
@@ -240,8 +244,8 @@ private struct MessageList: View {
         if appKitList {
             // The room above what floats at the bottom; the list itself runs under it.
             GeometryReader { room in
-                AppKitList(content: content, roomAbove: room.size.height, position: $position,
-                           geometry: Self.geometry, changed: geometryChanged)
+                AppKitList(content: content, roomAbove: room.size.height, topCover: finding ? findBarHeight : 0,
+                           position: $position, geometry: Self.geometry, changed: geometryChanged)
                     .overlay(alignment: .bottom) {
                         AppKitListShade(height: room.safeAreaInsets.bottom, surface: Color(nsColor: model.prefs.theme.backgroundColor))
                     }
@@ -316,7 +320,7 @@ private struct MessageList: View {
                    find: finding && spot?.hit.row == row.id ? spot : nil)
             .equatable()
             .background {
-                if row.id == flashed { FoundMark() }
+                if row.id == flashed { FoundMark(scrolls: appKitList) }
                 if let marked, marked.row == row.id, !Self.inBubble(row) { passageMark(marked) }
             }
             // A bubble's color would hide it behind: over the words there.
@@ -333,7 +337,7 @@ private struct MessageList: View {
     }
 
     private func passageMark(_ target: PassageMark.Target) -> some View {
-        PassageMark(target: target) { Task { await markRow(target.row) } }
+        PassageMark(target: target, scrolls: appKitList) { Task { await markRow(target.row) } }
             .allowsHitTesting(false)
     }
 
@@ -476,7 +480,8 @@ private struct MessageList: View {
         if needed > limit { limit = needed }
         Task { @MainActor in
             await Task.yield()
-            withAnimation(.snappy(duration: 0.3)) { position.scrollTo(id: id, anchor: .center) }
+            // The AppKit list scrolls to no id: there the marks bring the row.
+            if !appKitList { withAnimation(.snappy(duration: 0.3)) { position.scrollTo(id: id, anchor: .center) } }
             guard let passage else { return await markRow(id) }
             let mark = PassageMark.Target(row: id, passage: passage)
             marked = mark
@@ -759,11 +764,17 @@ private enum KeptInView: Identifiable {
 /// A row brought into view (a call a notice names, a passage quoted),
 /// marked a moment as macOS marks what it finds.
 private struct FoundMark: View {
+    /// Brings the row into view itself (the AppKit list: see `RowReveal`).
+    var scrolls = false
+
     var body: some View {
         RoundedRectangle(cornerRadius: 12)
             .fill(Color.yellow.opacity(0.16))
             .strokeBorder(Color.yellow.opacity(0.55), lineWidth: 1)
             .padding(-7)
+            .background {
+                if scrolls { RowReveal() }
+            }
     }
 }
 

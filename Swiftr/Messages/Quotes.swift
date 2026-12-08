@@ -67,8 +67,7 @@ final class QuoteOffer {
 /// triple click, ⇧ with the arrows, ⌘A) and shows the offer over them; it
 /// follows them as the conversation scrolls, and goes once they're no
 /// longer selected. SwiftUI's selectable text says what it holds through
-/// its accessibility, with its fonts and spacing, though not where:
-/// TextKit lays the same text out again to find the words.
+/// its accessibility, though not where the words are (`TextLines`).
 struct SelectionWatch: NSViewRepresentable {
     let offer: QuoteOffer
     /// The conversation's terminal, for the debug hooks.
@@ -231,7 +230,7 @@ struct SelectionWatch: NSViewRepresentable {
             offer.source = view
             offer.text = text
             offer.range = range
-            offer.lines = Self.place(of: range, in: view)
+            offer.lines = TextLines.place(of: range, in: view)
             offer.sourceSize = view.bounds.size
             follow()
         }
@@ -247,7 +246,7 @@ struct SelectionWatch: NSViewRepresentable {
             }
             // Laid out again at another width: the words moved in it.
             if source.bounds.size != offer.sourceSize {
-                offer.lines = Self.place(of: offer.range, in: source)
+                offer.lines = TextLines.place(of: offer.range, in: source)
                 offer.sourceSize = source.bounds.size
             }
             let around = layer.convert(offer.lines, from: source)
@@ -262,69 +261,6 @@ struct SelectionWatch: NSViewRepresentable {
         private func inLayer(_ point: NSPoint) -> CGPoint {
             guard let layer = offer.layer, layer.window === window else { return CGPoint(x: -1e6, y: -1e6) }
             return layer.convert(point, from: nil)
-        }
-
-        /// Around the selected words in `view`, as the selection shows them;
-        /// when TextKit can't lay them out as the view does, around their
-        /// lines, all its width.
-        static func place(of range: NSRange, in view: NSView) -> CGRect {
-            let around = lines(of: range, in: view).reduce(CGRect.null) { $0.union($1) }
-            return around.isNull ? view.bounds : around
-        }
-
-        /// Each line of `range`'s words in `view`, in its points, as the
-        /// selection shows them; when TextKit can't lay them out as the view
-        /// does, their lines all its width, as one.
-        static func lines(of range: NSRange, in view: NSView) -> [CGRect] {
-            let b = view.bounds
-            let laid = laidOut(range, in: view) ?? {
-                let count = view.accessibilityNumberOfCharacters()
-                let rows = max(1, view.accessibilityLine(for: max(0, count - 1)) + 1)
-                let height = b.height / CGFloat(rows)
-                let first = max(0, view.accessibilityLine(for: range.location))
-                let last = max(first, view.accessibilityLine(for: max(range.location, NSMaxRange(range) - 1)))
-                return [CGRect(x: 0, y: CGFloat(first) * height, width: b.width, height: CGFloat(last - first + 1) * height)]
-            }()
-            return laid.compactMap { line in
-                var line = line.intersection(CGRect(origin: .zero, size: b.size))
-                guard !line.isNull else { return nil }
-                // TextKit's points run down from the top, as a flipped view's.
-                if !view.isFlipped { line.origin.y = b.height - line.maxY }
-                return line.offsetBy(dx: b.minX, dy: b.minY)
-            }
-        }
-
-        /// The view's text with the fonts and spacing its accessibility gives,
-        /// laid out by TextKit at its width: each line of `range`'s glyphs,
-        /// from the top left; nil when that layout breaks lines elsewhere
-        /// than the view.
-        static func laidOut(_ range: NSRange, in view: NSView) -> [CGRect]? {
-            let count = view.accessibilityNumberOfCharacters()
-            guard count > 0, NSMaxRange(range) <= count,
-                  let text = view.accessibilityAttributedString(for: NSRange(location: 0, length: count)), text.length == count
-            else { return nil }
-            let storage = NSTextStorage(attributedString: text)
-            let layout = NSLayoutManager()
-            // A hair wider: rounding must not push a last word to the next line.
-            let container = NSTextContainer(size: CGSize(width: view.bounds.width + 1, height: .greatestFiniteMagnitude))
-            container.lineFragmentPadding = 0
-            layout.addTextContainer(container)
-            storage.addLayoutManager(layout)
-            layout.ensureLayout(for: container)
-            var fragments = 0
-            layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { _, _, _, _, _ in fragments += 1 }
-            guard fragments == view.accessibilityLine(for: count - 1) + 1 else { return nil }
-            let glyphs = layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
-            let bottom = layout.usedRect(for: container).maxY
-            let spacing = (storage.attribute(.paragraphStyle, at: max(range.location, NSMaxRange(range) - 1), effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing ?? 0
-            var lines: [CGRect] = []
-            layout.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: glyphs, in: container) { rect, _ in
-                var line = rect
-                // A line that isn't the last ends with the spacing under it: not the words'.
-                if line.maxY < bottom - 0.5, line.height > spacing { line.size.height -= spacing }
-                lines.append(line)
-            }
-            return lines.isEmpty ? nil : lines
         }
     }
 }
@@ -537,17 +473,22 @@ struct PassageMark: NSViewRepresentable {
     }
 
     let target: Target
+    /// Brings the passage into view itself: the AppKit list doesn't scroll
+    /// to a row by its id, as SwiftUI's does for the pane.
+    var scrolls = false
     let missed: () -> Void
 
     func makeNSView(context: Context) -> Marker { Marker() }
 
     func updateNSView(_ view: Marker, context: Context) {
         view.missed = missed
+        view.scrolls = scrolls
         view.show(target)
     }
 
     final class Marker: NSView {
         var missed: (() -> Void)?
+        var scrolls = false
         private var target: Target?
         /// The passage's lines, in this view's points.
         private var lines: [CGRect] = []
@@ -563,21 +504,28 @@ struct PassageMark: NSViewRepresentable {
             Task { [weak self] in await self?.mark(target) }
         }
 
-        /// Shown a moment, as Find's mark: once found. A row just drawn
-        /// (brought into view, or a closed turn opened) may get its texts a
-        /// moment later: looks again a few times first.
+        /// Shown a moment, as Find's mark: once found where its row stopped
+        /// moving. A row just drawn (older rows in front, a closed turn
+        /// opened) may get its texts a moment later, some only once on
+        /// screen: looks again a few times, bringing the row first.
         private func mark(_ target: Target) async {
-            for attempt in 0 ..< 5 {
-                if attempt > 0 { try? await Task.sleep(for: .milliseconds(150)) }
+            var last: CGRect?
+            for attempt in 0 ..< 10 {
+                if attempt > 0 { try? await Task.sleep(for: .milliseconds(100)) }
                 guard self.target == target else { return }
-                if find(target.passage) {
-                    needsDisplay = true
-                    await NSAnimationContext.runAnimationGroup { $0.duration = 0.2; animator().alphaValue = 1 }
-                    try? await Task.sleep(for: .seconds(1.6))
-                    guard self.target == target else { return }
-                    await NSAnimationContext.runAnimationGroup { $0.duration = 0.4; animator().alphaValue = 0 }
-                    return
-                }
+                let list = window == nil ? nil : ConversationScroll.list(around: self)
+                let at = list?.documentView.map { $0.convert(bounds, from: self) }
+                defer { last = at }
+                let found = find(target.passage)
+                if !found, scrolls, attempt == 3, let list { ConversationScroll.bring(bounds, from: self, in: list) }
+                guard found, !scrolls || at == last else { continue }
+                if scrolls, let list { ConversationScroll.bring(lines.reduce(CGRect.null) { $0.union($1) }, from: self, in: list) }
+                needsDisplay = true
+                await NSAnimationContext.runAnimationGroup { $0.duration = 0.2; animator().alphaValue = 1 }
+                try? await Task.sleep(for: .seconds(1.6))
+                guard self.target == target else { return }
+                await NSAnimationContext.runAnimationGroup { $0.duration = 0.4; animator().alphaValue = 0 }
+                return
             }
             #if DEBUG
             PassageMark.debugLast = "missed: \(target.passage.prefix(60))"
@@ -599,7 +547,7 @@ struct PassageMark: NSViewRepresentable {
                 return (view, range, frame.minY)
             }.min { $0.top < $1.top }
             guard let found else { return false }
-            lines = SelectionWatch.Watcher.lines(of: found.range, in: found.view).map { convert($0, from: found.view) }
+            lines = TextLines.lines(of: found.range, in: found.view).map { convert($0, from: found.view) }
             #if DEBUG
             PassageMark.debugLast = "\(lines.count) lines at \(found.range) of \(NSStringFromClass(type(of: found.view))): \(lines.map { "\($0.integral)" }.joined(separator: " "))"
             #endif

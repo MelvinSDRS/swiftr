@@ -13,14 +13,18 @@ import SwiftUI
 /// it is on every frame, and the rows take no safe area (2026-11-18, made-up
 /// swipes: ~1 ms a frame rather than ~4 with the steps folded, and rather
 /// than ~8 with every step open; see `AppKitListClip` and `AppKitListHooks`).
-/// Not done here yet: a revealed call and a quoted passage don't bring
-/// their row into view (Find scrolls the list itself, from its mark).
+/// It scrolls to no row by its id: what shows a row (Find, a revealed call,
+/// a quoted passage) scrolls the list itself, from its mark
+/// (`ConversationScroll`).
 struct AppKitList<Content: View, Geometry: Equatable>: NSViewRepresentable {
     let content: Content
     /// The list's height above what floats at the bottom (the field,
     /// Claude's question): the rows run under that, and the last one ends
     /// above it.
     let roomAbove: CGFloat
+    /// The height of what floats over the rows' top (Find's bar): the
+    /// first row can scroll out from under it.
+    var topCover: CGFloat = 0
     /// SwiftUI's scroll position, which the list's own code sets to the
     /// end: the jump button, rows that come while at the end.
     @Binding var position: ScrollPosition
@@ -55,7 +59,7 @@ struct AppKitList<Content: View, Geometry: Equatable>: NSViewRepresentable {
             binding.wrappedValue = ScrollPosition()
             coordinator.position = binding.wrappedValue
         }
-        view.update(root: root(context), roomAbove: roomAbove)
+        view.update(root: root(context), roomAbove: roomAbove, topCover: topCover)
         if position != coordinator.position {
             // The first one is the end, where the view starts anyway.
             let first = coordinator.position == nil
@@ -108,6 +112,8 @@ final class AppKitListView: NSScrollView {
     private let motion = AppKitListMotion()
     private var roomAbove: CGFloat = 0
     private var bottomInset: CGFloat = 0
+    private var topCover: CGFloat = 0
+    private var topInset: CGFloat = 0
     private var fitting = false
     /// The list moving itself (to the end, into a new size), not the
     /// person: the rows of a turn can come for minutes, and what waits
@@ -183,9 +189,10 @@ final class AppKitListView: NSScrollView {
         clip.caughtUp()
     }
 
-    func update(root: AnyView, roomAbove room: CGFloat) {
+    func update(root: AnyView, roomAbove room: CGFloat, topCover cover: CGFloat) {
         host.rootView = root
         roomAbove = room
+        topCover = cover.rounded()
         fit()
     }
 
@@ -246,7 +253,7 @@ final class AppKitListView: NSScrollView {
     }
 
     /// The rows at the clip view's width and at their own height; the room
-    /// under the field.
+    /// under the field, and over the rows while Find's bar covers their top.
     private func fit() {
         let width = contentView.bounds.width
         guard width > 0, !fitting else { return }
@@ -257,15 +264,22 @@ final class AppKitListView: NSScrollView {
         if host.superview == nil { document.addSubview(host) }
         let size = NSSize(width: width, height: max(ceil(contentHeight), 1))
         let inset = roomAbove > 0 ? max(0, (frame.height - roomAbove).rounded()) : 0
-        guard document.frame.size != size || host.frame.size != size || inset != bottomInset else { return }
+        guard document.frame.size != size || host.frame.size != size || inset != bottomInset || topCover != topInset else { return }
         let follow = atEnd
         // AppKit moves the clip view into the new bounds itself.
         let was = following
         following = true
         defer { following = was }
-        if inset != bottomInset {
+        if inset != bottomInset || topCover != topInset {
+            let uncovered = topCover < topInset
             bottomInset = inset
-            contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: inset, right: 0)
+            topInset = topCover
+            contentInsets = NSEdgeInsets(top: topCover, left: 0, bottom: inset, right: 0)
+            // Out from under a bar that went: the rows' top no further down than the list's.
+            if uncovered {
+                clip.scroll(to: clip.constrainBoundsRect(clip.bounds).origin)
+                reflectScrolledClipView(clip)
+            }
         }
         document.setFrameSize(size)
         host.frame = document.bounds
@@ -303,7 +317,7 @@ final class AppKitListView: NSScrollView {
             let clip = contentView.bounds
             moved(ScrollGeometry(contentOffset: CGPoint(x: 0, y: clip.minY),
                                  contentSize: CGSize(width: clip.width, height: document.frame.height + bottomInset),
-                                 contentInsets: EdgeInsets(top: 0, leading: 0, bottom: bottomInset, trailing: 0),
+                                 contentInsets: EdgeInsets(top: topInset, leading: 0, bottom: bottomInset, trailing: 0),
                                  containerSize: clip.size))
         }
     }

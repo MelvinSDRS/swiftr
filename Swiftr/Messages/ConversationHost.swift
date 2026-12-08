@@ -48,6 +48,7 @@ final class ConversationContainer: NSView {
     private var shown: (address: String, feed: TranscriptFeed, feeds: MessageFeeds)?
 
     func show(_ next: ConversationRoot, feeds: MessageFeeds) {
+        columnWidth = ChatStyle.column(next.model.prefs.fontSize) + 48
         if shown?.address != next.address {
             hideShown()
             let feed = feeds.feed(next.address)
@@ -69,14 +70,62 @@ final class ConversationContainer: NSView {
         if host.superview !== self { addSubview(host) }
         // A new container has no size yet: the view keeps the one it had,
         // likely the same, rather than laying out every message for none.
-        if !bounds.isEmpty, host.frame != bounds { host.frame = bounds }
+        if !bounds.isEmpty { fit(host) }
         host.isHidden = false
     }
 
+    // While the pane's width changes frame after frame (a sidebar sliding
+    // in or out), the conversation keeps the width it had, centered as its
+    // column is, and takes the new one once the change stops. Laid out
+    // again at each width, a long conversation took ~30 ms a frame, and the
+    // slide showed half its frames. Only while the column fits both widths:
+    // then the picture is the same, the sides being bare background. A
+    // window resized or a divider dragged by hand still lays it out at
+    // each step.
+    private var columnWidth: CGFloat = .infinity
+    private var lastWidth: CGFloat = 0
+    private var lastWidthChange: CFTimeInterval = 0
+    private var holding = false
+    private var settle: DispatchWorkItem?
+
     override func layout() {
         super.layout()
+        if bounds.width != lastWidth {
+            let now = CACurrentMediaTime()
+            // A slide starts with a small step, then comes step after step.
+            let small = lastWidth > 0 && abs(bounds.width - lastWidth) < 80
+            if small || now - lastWidthChange < 0.25, window?.inLiveResize == false, NSEvent.pressedMouseButtons == 0 {
+                hold()
+            }
+            lastWidth = bounds.width
+            lastWidthChange = now
+        }
         // The hidden ones take the size when shown again.
-        for view in subviews where !view.isHidden && view.frame != bounds { view.frame = bounds }
+        for view in subviews where !view.isHidden { fit(view) }
+    }
+
+    private func fit(_ view: NSView) {
+        guard view.frame != bounds else { return }
+        if holding, view.frame.height == bounds.height, min(view.frame.width, bounds.width) >= columnWidth {
+            view.setFrameOrigin(NSPoint(x: ((bounds.width - view.frame.width) / 2).rounded(), y: 0))
+        } else {
+            view.frame = bounds
+        }
+    }
+
+    /// Views keep their width until the pane's stops changing for a moment.
+    private func hold() {
+        holding = true
+        clipsToBounds = true
+        settle?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            holding = false
+            clipsToBounds = false
+            needsLayout = true
+        }
+        settle = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
     }
 
     /// SwiftUI takes the container away: its views leave the window, and

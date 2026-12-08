@@ -12,6 +12,9 @@ import UserNotifications
 final class AgentAlerts: NSObject, UNUserNotificationCenterDelegate {
     /// What macOS allows Swiftr: nil until known.
     private(set) var permission: UNAuthorizationStatus?
+    /// Whether macOS draws a count on Swiftr's Dock icon (Badge application
+    /// icon, in System Settings › Notifications): nil until known.
+    private(set) var badges: UNNotificationSetting?
 
     @ObservationIgnored private unowned let model: AppModel
     @ObservationIgnored private let center = UNUserNotificationCenter.current()
@@ -19,8 +22,8 @@ final class AgentAlerts: NSObject, UNUserNotificationCenterDelegate {
     /// Terminals with a notification on screen.
     @ObservationIgnored private var posted: Set<String> = []
     /// Agents that alerted while the person looked elsewhere, not seen since:
-    /// the Dock icon's count. Kept apart from `posted`, so it holds with
-    /// notifications off or refused.
+    /// the Dock icon's count. Kept apart from `posted`, so it counts with
+    /// notifications off. macOS draws it only if Swiftr may badge its icon.
     @ObservationIgnored private(set) var unseen = UnseenAgents() {
         didSet { if unseen != oldValue { showCount() } }
     }
@@ -41,14 +44,15 @@ final class AgentAlerts: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// The first time notifications are on, macOS asks the person.
+    /// The first time notifications or the Dock count are on, macOS asks the
+    /// person. It asks for the badge too: without it, the Dock hides the count.
     func askPermission() {
-        guard model.prefs.agentNotifications, !asked else {
+        guard model.prefs.agentNotifications || model.prefs.showsDockCount, !asked else {
             refreshPermission()
             return
         }
         asked = true
-        center.requestAuthorization(options: [.alert, .sound]) { _, _ in
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in
             onMain { self.refreshPermission() }
         }
     }
@@ -56,7 +60,11 @@ final class AgentAlerts: NSObject, UNUserNotificationCenterDelegate {
     func refreshPermission() {
         center.getNotificationSettings { settings in
             let status = settings.authorizationStatus
-            onMain { if self.permission != status { self.permission = status } }
+            let badges = settings.badgeSetting
+            onMain {
+                if self.permission != status { self.permission = status }
+                if self.badges != badges { self.badges = badges }
+            }
         }
     }
 
@@ -107,7 +115,12 @@ final class AgentAlerts: NSObject, UNUserNotificationCenterDelegate {
         center.getNotificationSettings { settings in
             let status = settings.authorizationStatus.rawValue
             let alert = settings.alertSetting.rawValue
-            onMain { self.debugCenter["authorization"] = status; self.debugCenter["alertSetting"] = alert }
+            let badge = settings.badgeSetting.rawValue
+            onMain {
+                self.debugCenter["authorization"] = status
+                self.debugCenter["alertSetting"] = alert
+                self.debugCenter["badgeSetting"] = badge
+            }
         }
         center.getDeliveredNotifications { list in
             let shown = list.map { "\($0.request.identifier): \($0.request.content.title) — \($0.request.content.subtitle)" }

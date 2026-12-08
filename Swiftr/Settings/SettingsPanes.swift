@@ -225,8 +225,16 @@ struct AgentSettings: View {
                     }
                 }
                 Toggle("Show count on Dock icon", isOn: $prefs.showsDockCount)
-                    .onChange(of: prefs.showsDockCount) { model.alerts.showCount() }
+                    .onChange(of: prefs.showsDockCount) { _, on in
+                        model.alerts.showCount()
+                        if on { model.alerts.askPermission() }
+                    }
                     .help("The Dock icon counts the agents that need you or finished while you looked elsewhere, until you look at them.")
+                if prefs.showsDockCount, let badges = model.alerts.badges, badges != .enabled {
+                    LabeledContent("macOS hides the count on Swiftr's icon") {
+                        Button("Open System Settings") { model.alerts.openSystemSettings() }
+                    }
+                }
             } header: {
                 Text("When an agent needs you or is done")
             } footer: {

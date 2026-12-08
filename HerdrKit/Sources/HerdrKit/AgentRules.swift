@@ -20,7 +20,7 @@ public enum AgentAlert: Sendable, Equatable {
 
 /// The agents that alerted while the person looked elsewhere, and that they
 /// haven't seen since: what the Dock icon counts, as Mail counts unread
-/// mail. Notifications play no part: they may be off, or refused by macOS.
+/// mail. Notifications play no part in the count: they may be off.
 public struct UnseenAgents: Sendable, Equatable {
     /// Their terminals' addresses.
     public private(set) var addresses: Set<String> = []

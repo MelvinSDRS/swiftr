@@ -21,10 +21,16 @@ struct TabStrip: View {
     /// The strip's ends past which more tabs wait: they fade out there
     /// rather than stop short.
     @State private var hidden = HiddenEnds()
+    /// The strip's scroll view, which follows the shown tab.
+    @State private var scroll = StripScroll()
+    /// What the strip last brought into view.
+    @State private var followed = Followed()
 
     private static let spacing: CGFloat = 3
+    /// The room before the first tab and after the last.
+    fileprivate static let inset: CGFloat = 8
     /// How far in from an end the tabs fade out.
-    private static let fade: CGFloat = 28
+    fileprivate static let fade: CGFloat = 28
     /// A button of the row's glass groups, as big as the toolbar's were.
     static let button = CGSize(width: 32, height: 28)
 
@@ -146,7 +152,18 @@ struct TabStrip: View {
                 ForEach(Array(space.tabs.enumerated()), id: \.element.id) { index, tab in
                     let dragged = drag?.id == tab.id
                     TabChip(space: space, tab: tab, index: index, active: tab.id == active)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDrag.strip)) } action: { frames[tab.id] = $0 }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDrag.strip)) } action: { old, new in
+                            frames[tab.id] = new
+                            let shown = tab.id == followed.tab && space.id == followed.space
+                            if shown { scroll.shownChip = chip(at: new) }
+                            if let wait = scroll.waiting, wait.tab == tab.id {
+                                DispatchQueue.main.async { follow(wait) }
+                            } else if shown, scroll.shows(chip(at: old)) {
+                                // The shown tab grew or moved (a new title, a tab
+                                // before it): it stays in view if it was.
+                                DispatchQueue.main.async { follow(Waiting(tab: tab.id, slide: true)) }
+                            }
+                        }
                         .simultaneousGesture(dragGesture(for: tab, at: index))
                         // Lifted while dragged; the shown tab has the strip's glass.
                         .glassEffect(dragged && tab.id != active ? .regular : .identity, in: .capsule)
@@ -158,10 +175,10 @@ struct TabStrip: View {
             }
             .background(alignment: .topLeading) { selection(under: active) }
             .coordinateSpace(.named(TabDrag.strip))
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Self.inset)
             .padding(.vertical, 4)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabsWidth = $0 }
-            .background { WheelTurnsSideways() }
+            .background { WheelTurnsSideways(scroll: scroll) }
         }
         .scrollIndicators(.never)
         .onScrollGeometryChange(for: HiddenEnds.self) { geometry in
@@ -170,7 +187,43 @@ struct TabStrip: View {
         } action: { _, ends in
             withAnimation(.easeOut(duration: 0.15)) { hidden = ends }
         }
+        // The shown tab stays in view, whatever showed it (a click, a key,
+        // the sidebar, Back), and again when a pane is brought into view from
+        // elsewhere: the strip scrolls no further than it takes, clear of the
+        // fades. It slides as the glass does within a space; in another, or
+        // when the strip appears, it is there at once.
+        .onChange(of: Followed(space: space.id, tab: tabToShow, reveal: model.revealTick), initial: true) { _, now in
+            // The strip can hear of a change before it has the space's
+            // tabs: it waits for them.
+            guard let tab = now.tab, now.space == model.activeSpace?.id, now != followed else { return }
+            let slide = followed.space == now.space
+            followed = now
+            // Once laid out: the shown tab's title turns bold, which widens the strip.
+            DispatchQueue.main.async { follow(Waiting(tab: tab, slide: slide)) }
+        }
         .mask { fadeMask }
+    }
+
+    /// The space's shown tab, once the strip has it; nil while it is on its way.
+    private var tabToShow: String? {
+        guard let id = model.view.activeTab[space.id] else { return space.tabs.first?.id }
+        return space.tabs.contains { $0.id == id } ? id : nil
+    }
+
+    /// Brings the tab into view, or waits until the strip can.
+    private func follow(_ wait: Waiting) {
+        let place = frames[wait.tab].map(chip(at:))
+        scroll.shownChip = place
+        if let place, scroll.show(place, slide: wait.slide) {
+            scroll.waiting = nil
+        } else {
+            scroll.waiting = Waiting(tab: wait.tab, slide: wait.slide, chip: place)
+        }
+    }
+
+    /// Where a chip sits in the scroll view's points.
+    private func chip(at frame: CGRect) -> ClosedRange<CGFloat> {
+        frame.minX + Self.inset ... frame.maxX + Self.inset
     }
 
     /// Opaque, but for a fade at each end with tabs past it.
@@ -236,13 +289,26 @@ struct TabStrip: View {
 /// the strip's scroll view only scrolls sideways and drops the rest. A
 /// sideways wheel and a trackpad's swipes reach it as they are.
 private struct WheelTurnsSideways: NSViewRepresentable {
-    func makeNSView(context: Context) -> Catcher { Catcher() }
+    /// Where the strip finds its scroll view through this one.
+    let scroll: StripScroll
 
-    func updateNSView(_ view: Catcher, context: Context) {}
+    func makeNSView(context: Context) -> Catcher {
+        let view = Catcher()
+        view.scroll = scroll
+        scroll.inside = view
+        return view
+    }
+
+    func updateNSView(_ view: Catcher, context: Context) {
+        view.scroll = scroll
+        scroll.inside = view
+    }
 
     /// Inside the strip's scroll view, which it finds above it.
     final class Catcher: NSView {
         private var monitor: Any?
+        private var observers: [NSObjectProtocol] = []
+        weak var scroll: StripScroll?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -250,7 +316,17 @@ private struct WheelTurnsSideways: NSViewRepresentable {
             super.viewDidMoveToWindow()
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
             guard window != nil else { return }
+            // The scroll view gets its width after SwiftUI gives it one:
+            // a tab to bring into view waits for it.
+            for view in [enclosingScrollView?.contentView, enclosingScrollView?.documentView].compactMap({ $0 }) {
+                view.postsFrameChangedNotifications = true
+                observers.append(NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: nil) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.scroll?.resized() }
+                })
+            }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
                 guard let self else { return event }
                 return turn(event)
@@ -259,6 +335,7 @@ private struct WheelTurnsSideways: NSViewRepresentable {
 
         isolated deinit {
             if let monitor { NSEvent.removeMonitor(monitor) }
+            observers.forEach(NotificationCenter.default.removeObserver)
         }
 
         /// nil once the strip has moved.
@@ -303,6 +380,103 @@ private struct SchemeOf: ViewModifier {
 private struct HiddenEnds: Equatable {
     var leading = false
     var trailing = false
+}
+
+/// The strip's scroll view, moved here rather than through SwiftUI: a
+/// `ScrollViewReader` slide was dropped one time in two when the shown tab's
+/// title turned bold, which widens the strip by a point.
+private final class StripScroll {
+    /// A view in the strip, set once it is made.
+    weak var inside: NSView?
+    /// A tab to bring into view once the strip can (`show`).
+    var waiting: Waiting?
+
+    /// Where the shown tab's chip sits, kept up to date.
+    var shownChip: ClosedRange<CGFloat>?
+    /// The strip's width when last seen.
+    private var width: CGFloat?
+
+    /// The scroll view or the tabs changed width: a tab waiting with its
+    /// place shows now, and the shown tab stays in view if it was (at
+    /// launch the strip starts much wider).
+    func resized() {
+        guard let clip = inside?.enclosingScrollView?.contentView else { return }
+        let before = width
+        width = clip.bounds.width
+        if let wait = waiting, let chip = wait.chip {
+            if show(chip, slide: wait.slide) { waiting = nil }
+        } else if let chip = shownChip, let before, abs(before - clip.bounds.width) > 0.5 {
+            var was = shown(clip)
+            was.size.width = before
+            if chip.lowerBound >= was.minX - 0.5, chip.upperBound <= was.maxX + 0.5 { _ = show(chip, slide: false) }
+        }
+    }
+
+    /// Where a slide takes the strip, while it runs.
+    private var heading: (x: CGFloat, until: Date)?
+
+    /// What the strip shows, or will once its slide ends.
+    private func shown(_ clip: NSClipView) -> CGRect {
+        var shown = clip.bounds
+        if let heading, heading.until > .now { shown.origin.x = heading.x }
+        return shown
+    }
+
+    /// Whether `chip` (the strip's points) shows whole, under a fade or
+    /// not; true while the tabs all fit.
+    func shows(_ chip: ClosedRange<CGFloat>) -> Bool {
+        guard let scroll = inside?.enclosingScrollView, let tabs = scroll.documentView else { return false }
+        let shown = shown(scroll.contentView)
+        return tabs.frame.width <= shown.width || (chip.lowerBound >= shown.minX - 0.5 && chip.upperBound <= shown.maxX + 0.5)
+    }
+
+    /// Scrolls so that `chip` (the strip's points) shows clear of the fades,
+    /// no further than it takes; its start, if it is wider than the strip.
+    /// False until that is done: no scroll view yet, the tabs all fit (as
+    /// they seem to at launch, before the strip gets its width), or the
+    /// scroll view isn't as wide as the tabs yet (it follows SwiftUI a step
+    /// behind: it scrolls as far as it can meanwhile).
+    func show(_ chip: ClosedRange<CGFloat>, slide: Bool) -> Bool {
+        guard let scroll = inside?.enclosingScrollView, let tabs = scroll.documentView,
+              tabs.frame.width > scroll.contentView.bounds.width
+        else { return false }
+        let clip = scroll.contentView
+        width = clip.bounds.width
+        var shown = shown(clip)
+        let from = shown.minX
+        let fade = TabStrip.fade
+        if chip.upperBound + fade > shown.maxX { shown.origin.x = chip.upperBound + fade - shown.width }
+        if chip.lowerBound - fade < shown.minX { shown.origin.x = chip.lowerBound - fade }
+        let origin = clip.constrainBoundsRect(shown).origin
+        let held = chip.upperBound + TabStrip.inset <= tabs.frame.width + 1
+        if abs(origin.x - from) > 0.5 {
+            // A new slide, or none, takes over from one that runs.
+            heading = slide ? (origin.x, .now + 0.3) : nil
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = slide ? 0.3 : 0
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                clip.animator().setBoundsOrigin(origin)
+            }
+            scroll.reflectScrolledClipView(clip)
+        }
+        return held
+    }
+}
+
+/// What the strip brings into view: a space's shown tab, again at each
+/// pane brought into view from elsewhere (`AppModel.revealTick`).
+private struct Followed: Equatable {
+    var space: String?
+    var tab: String?
+    var reveal = 0
+}
+
+/// A tab the strip brings into view, sliding or at once.
+private struct Waiting {
+    let tab: String
+    let slide: Bool
+    /// Where its chip sits, once it has a place.
+    var chip: ClosedRange<CGFloat>?
 }
 
 /// A tab being dragged along the strip.

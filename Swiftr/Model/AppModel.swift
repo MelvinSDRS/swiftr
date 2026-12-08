@@ -94,6 +94,9 @@ final class AppModel {
     private(set) var onboarding: Onboarding?
     /// Rises when the keyboard should go to the focused pane.
     private(set) var focusTick = 0
+    /// Rises when a pane is brought into view from elsewhere (`reveal`): the
+    /// tab strip shows its tab again, even when it was the one shown.
+    var revealTick = 0
     /// Moves on their way to the core, shown at once: machine → its space ids,
     /// space key → its tab ids.
     var pendingSpaces: [String: PendingOrder] = [:]

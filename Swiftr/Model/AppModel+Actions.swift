@@ -78,6 +78,7 @@ extension AppModel {
                     let key = tabKey(tab, in: space)
                     if let z = view.zoomedPane[key], z != pane { view.zoomedPane[key] = nil }
                     focus(pane: pane, in: tab, of: space)
+                    revealTick &+= 1
                     return
                 }
             }

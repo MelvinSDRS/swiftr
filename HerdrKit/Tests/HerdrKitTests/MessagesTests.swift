@@ -2040,4 +2040,99 @@ private func assistant(_ id: String, _ blocks: [[String: Any]], extra: [String: 
         let rows = [item("p", .prompt("Hi", images: 0), nil), item("t", .text("Hello."), nil), item("e", .notice(.turnEnded(milliseconds: 2_000)), nil)]
         #expect(TranscriptRow.pieces(rows, openEnd: false) == [.row(rows[0]), .turn(TurnFold(rows: [], answer: rows[1], milliseconds: 2_000))])
     }
+
+    /// Three turns: one asked for, one another session's message started
+    /// after the first ended, one asked for with a note in its steps.
+    private var conversation: [TranscriptRow] {
+        [
+            item("p1", .prompt("Fix it", images: 0), 100),
+            steps("s1", 101),
+            item("t1", .text("Fixed."), 110),
+            item("e1", .notice(.turnEnded(milliseconds: 10_000)), 111),
+            item("m", .notice(.message(from: "Focus fix", text: "I committed my line.")), 200),
+            steps("s2", 201),
+            item("t2", .text("Noted."), 207),
+            item("e2", .notice(.turnEnded(milliseconds: 7_000)), 208),
+            item("p2", .prompt("Add a test", images: 0), 300),
+            steps("s3", 301),
+            item("t3", .text("Looking at the tests first."), 302),
+            steps("s4", 303),
+            item("t4", .text("Added."), 350),
+            item("e3", .notice(.turnEnded(milliseconds: 50_000)), 351),
+        ]
+    }
+
+    /// How each row shows: on its own, folded, or as a fold's answer (with
+    /// what the fold holds and its time); nil when it doesn't show.
+    private func looks(_ pieces: [TurnPiece]) -> [String: String] {
+        var looks: [String: String] = [:]
+        for piece in pieces {
+            switch piece {
+            case .row(let row): looks[row.id] = "row"
+            case .turn(let turn):
+                for row in turn.rows { looks[row.id] = "folded" }
+                looks[turn.answer.id] = "answer \(turn.rows.map(\.id)) \(turn.milliseconds ?? -1)"
+                for row in turn.followUp { looks[row.id] = "followUp" }
+            }
+        }
+        return looks
+    }
+
+    @Test func turnBegunBeforeTheRowsFoldsWhenOlderRowsCome() {
+        let rows = conversation
+        let cut = Array(rows[9...])
+        let fold = TurnFold(rows: [rows[9], rows[10], rows[11]], answer: rows[12], milliseconds: 50_000)
+        // The conversation's start, before its first message, stays open.
+        #expect(TranscriptRow.pieces(cut, openEnd: false) == cut.map(TurnPiece.row))
+        // With older rows before them, the turn folds as it will once its
+        // message is there; its time comes from its end line only.
+        #expect(TranscriptRow.pieces(cut, openEnd: false, older: true) == [.turn(fold)])
+        #expect(TranscriptRow.pieces(cut.dropLast(), openEnd: false, older: true)
+                == [.turn(TurnFold(rows: fold.rows, answer: rows[12], milliseconds: nil))])
+        // A notice at the top came during the turn: in the fold.
+        let note = item("n", .notice(.info("Context compacted")), 302)
+        let noted = [note] + Array(rows[11...])
+        #expect(TranscriptRow.pieces(noted, openEnd: false, older: true)
+                == [.turn(TurnFold(rows: [note, rows[11]], answer: rows[12], milliseconds: 50_000))])
+        // While the agent is on it, it stays open.
+        #expect(TranscriptRow.pieces(rows[9 ... 11], openEnd: true, older: true) == rows[9 ... 11].map(TurnPiece.row))
+        // Only the end of a turn answered before them: its time is in its fold.
+        let after = Array(rows[7...])
+        #expect(TranscriptRow.pieces(after, openEnd: false, older: true) == [.row(rows[8]), .turn(fold)])
+        // A turn stopped before them ended without an answer: its end line shows.
+        let stopped = [item("i", .notice(.interrupted), 290)] + after
+        #expect(TranscriptRow.pieces(stopped, openEnd: false, older: true)
+                == [.row(stopped[0]), .row(stopped[1]), .row(rows[8]), .turn(fold)])
+    }
+
+    @Test func lastRowsShowTheTurnTheyCutWhole() {
+        let rows = conversation
+        let whole = looks(TranscriptRow.pieces(rows, openEnd: false))
+        // Wherever the list is cut, the rows from the cut show as in the whole list.
+        for cut in 0 ..< rows.count {
+            let (begin, pieces) = TranscriptRow.lastPieces(rows, from: cut, openEnd: false, older: false)
+            #expect(begin <= cut)
+            let shown = looks(pieces)
+            for row in rows[cut...] {
+                #expect(shown[row.id] == whole[row.id], "cut at \(cut): \(row.id)")
+            }
+        }
+        // Cut inside a turn that folds: it shows whole, from its message.
+        let (begin, pieces) = TranscriptRow.lastPieces(rows, from: 10, openEnd: false, older: false)
+        #expect(begin == 8)
+        #expect(pieces == [.row(rows[8]), .turn(TurnFold(rows: [rows[9], rows[10], rows[11]], answer: rows[12], milliseconds: 50_000))])
+        // In the turn another session's message started: from the line before it.
+        let (after, message) = TranscriptRow.lastPieces(rows, from: 5, openEnd: false, older: false)
+        #expect(after == 3)
+        #expect(message.first == .row(rows[4]))
+        // Cut inside the turn under way: its rows from the cut, as they come.
+        let going = Array(rows.dropLast(2))
+        let (open, working) = TranscriptRow.lastPieces(going, from: 10, openEnd: true, older: false)
+        #expect(open == 10)
+        #expect(working == going[10...].map(TurnPiece.row))
+        // Every turn open (⌃O): only the rows from the cut, folded as they will be.
+        let (cut, part) = TranscriptRow.lastPieces(rows, from: 10, openEnd: false, older: false, wholeTurn: false)
+        #expect(cut == 10)
+        #expect(part == [.turn(TurnFold(rows: [rows[10], rows[11]], answer: rows[12], milliseconds: 50_000))])
+    }
 }

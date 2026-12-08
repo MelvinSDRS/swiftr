@@ -900,8 +900,12 @@ final class TranscriptFeed {
         loadingEarlier = true
         defer { loadingEarlier = false }
         guard let lines = try? await src.readEarlier(lines: Self.earlierLines, maxBytes: Self.tailBytes), session == s else { return }
-        apply(await builder.prepend(lines))
-        atStart = await src.atStart
+        let snapshot = await builder.prepend(lines)
+        // Read before the rows change, to set both at once: drawn in
+        // between, a turn the file starts inside shows folded, then opens.
+        let start = await src.atStart
+        apply(snapshot)
+        atStart = start
         prepended += 1
     }
 

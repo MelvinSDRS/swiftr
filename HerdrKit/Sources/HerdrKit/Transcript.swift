@@ -1495,15 +1495,22 @@ extension TranscriptRow {
     /// a stop) stays open, as does the last one while the agent is on it
     /// (`openEnd`) and it hasn't ended. How long a folded turn took goes in
     /// its fold, not in a row of its own.
-    public static func pieces(_ rows: some Collection<TranscriptRow>, openEnd: Bool) -> [TurnPiece] {
+    ///
+    /// Rows before the first message stay open: the conversation's start.
+    /// With `older`, older rows come before these, not read yet or not
+    /// drawn: the turn these begin inside folds as it will once its start
+    /// is there.
+    public static func pieces(_ rows: some Collection<TranscriptRow>, openEnd: Bool, older: Bool = false) -> [TurnPiece] {
         let rows = Array(rows)
         var pieces: [TurnPiece] = []
-        var sawStart = false
+        var sawStart = older
         var i = 0
         while i < rows.count {
             let start = i
             let byPerson = rows[start].startsWork
             if byPerson { sawStart = true }
+            // The turn the rows begin inside: what started it isn't here.
+            let begun = older && start == 0 && !byPerson
             var end = start
             var closed = false
             repeat {
@@ -1514,11 +1521,12 @@ extension TranscriptRow {
                 }
             } while end < rows.count && !rows[end].startsWork
             // What started it shows: the person's message, or the notices
-            // that came before the agent went back to work.
+            // that came before the agent went back to work. In a turn begun
+            // before the rows, the notices came during it.
             var body = start + 1
             if !byPerson {
                 body = start
-                while body < end, rows[body].notice != nil { body += 1 }
+                while !begun, body < end, rows[body].notice != nil { body += 1 }
             }
             for row in rows[start ..< body] { pieces.append(.row(row)) }
             var last = end - 1
@@ -1531,11 +1539,12 @@ extension TranscriptRow {
                     return nil
                 }.last
                 // The time a turn took counts from what started it; after an
-                // answered question, from the first step after it.
+                // answered question, from the first step after it. Begun
+                // before the rows, only its end line tells.
                 let afterQuestion = if case .item(let item) = rows[start], case .tool = item.kind { true } else { false }
-                let began = sawStart ? rows[afterQuestion ? body : start].time : nil
+                let began = sawStart && !begun ? rows[afterQuestion ? body : start].time : nil
                 let worked = (afterQuestion ? nil : ended) ?? Self.milliseconds(from: began, to: rows[last].time)
-                // Leave work from a partially loaded turn visible.
+                // Before the conversation's first message, the work stays in view.
                 let work = rows[body ..< answer]
                 if !sawStart { pieces.append(contentsOf: work.map(TurnPiece.row)) }
                 pieces.append(.turn(TurnFold(rows: sawStart ? Array(work) : [], answer: rows[answer], milliseconds: worked,
@@ -1545,11 +1554,57 @@ extension TranscriptRow {
                     pieces.append(.row(row))
                 }
             } else {
-                for row in rows[body ..< end] { pieces.append(.row(row)) }
+                // Only the end of a turn begun before the rows: its answer
+                // came before them and folded it, so its time shows there.
+                let answeredBefore = begun && last < body && !rows[body ..< end].contains { $0.notice == .interrupted }
+                for row in rows[body ..< end] {
+                    if answeredBefore, case .turnEnded = row.notice { continue }
+                    pieces.append(.row(row))
+                }
             }
             i = end
         }
         return pieces
+    }
+
+    /// The rows from `cut` on, folded into turns as in the whole list, for
+    /// a list that draws only its last rows. `older`: rows come before
+    /// `rows`, not read yet. A turn the cut falls in that folds shows
+    /// whole, from where it starts (its time, long messages, pictures):
+    /// `begin` is where the rows shown begin. One left open shows its rows
+    /// from the cut. With `wholeTurn` false, as when every turn is open,
+    /// the turn shows only what comes from the cut on.
+    public static func lastPieces(_ rows: [TranscriptRow], from cut: Int, openEnd: Bool, older: Bool,
+                                  wholeTurn: Bool = true) -> (begin: Int, pieces: [TurnPiece]) {
+        let cut = min(max(cut, 0), rows.count)
+        guard cut > 0, cut < rows.count, !rows[cut].startsWork else {
+            return (cut, pieces(rows[cut...], openEnd: openEnd, older: older || cut > 0))
+        }
+        let started = rows[..<cut].lastIndex(where: \.startsWork)
+        let ended = rows[..<cut].lastIndex { if case .turnEnded = $0.notice { true } else { false } }
+        // Where the turn the cut falls in starts: at what started it, or the
+        // line that ended the turn before it (the first row when neither is
+        // there).
+        let start = if let ended, ended > started ?? -1 { ended } else { started ?? 0 }
+        guard wholeTurn else {
+            let from = start == cut - 1 ? start : cut
+            return (from, pieces(rows[from...], openEnd: openEnd, older: older || started != nil))
+        }
+        let whole = pieces(rows[start...], openEnd: openEnd, older: older || started != nil)
+        let before = Set(rows[start ..< cut].map(\.id))
+        // Folded, its steps before the cut go in its fold: only notices and
+        // what started it show.
+        let open = whole.contains { piece in
+            guard case .row(let row) = piece else { return false }
+            return before.contains(row.id) && !row.startsWork && row.notice == nil
+        }
+        if !open { return (start, whole) }
+        return (cut, whole.filter { piece in
+            switch piece {
+            case .row(let row): !before.contains(row.id)
+            case .turn(let turn): !before.contains((turn.followUp.last ?? turn.answer).id)
+            }
+        })
     }
 
     private static func milliseconds(from start: Double?, to end: Double?) -> Int? {

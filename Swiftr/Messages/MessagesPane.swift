@@ -156,7 +156,16 @@ private struct MessageList: View {
     static let page = 120
 
     private var working: Bool { status?.state == "working" }
-    private var shownRows: ArraySlice<TranscriptRow> { feed.rows.suffix(limit) }
+
+    /// The last `limit` rows, folded into turns, and where they begin among
+    /// the feed's rows: earlier when they would cut a finished turn in two,
+    /// which then shows whole. Cut, it would show open, then fold once the
+    /// older rows came. A first read is drawn once before the feed knows if
+    /// older rows are left; most often they are, so they count as there.
+    private var drawn: (begin: Int, pieces: [TurnPiece]) {
+        turns.pieces(feed.rows, from: feed.rows.count - limit, openEnd: working || status?.state == "blocked",
+                     older: !feed.atStart || feed.phase == .loading, wholeTurn: !feed.showsDetails)
+    }
 
     var body: some View {
         found
@@ -238,8 +247,7 @@ private struct MessageList: View {
     /// The rows drawn, each finished turn folded under how long it took, as
     /// the Codex app shows a conversation; what is queued and under way at the end.
     private var content: some View {
-        let open = working || status?.state == "blocked"
-        let pieces = turns.pieces(shownRows, openEnd: open)
+        let pieces = drawn.pieces
         let lastTurn = pieces.last { if case .turn = $0 { true } else { false } }?.id
         // A long message shows in its folded turn: Find leaves the turn folded.
         let found = finding ? spot.flatMap { $0.shownFolded ? nil : $0.hit.row } : nil
@@ -467,7 +475,7 @@ private struct MessageList: View {
     }
 
     /// Rows above those drawn, read already or still in the transcript.
-    private var hasOlder: Bool { !feed.atStart || feed.rows.count > limit }
+    private var hasOlder: Bool { !feed.atStart || drawn.begin > 0 }
 
     /// Older rows in front: those already read first, then more from the
     /// transcript. Once they are laid out, the top may still be near (short
@@ -475,8 +483,11 @@ private struct MessageList: View {
     private func older() {
         guard !prepending, feed.phase == .ready, hasOlder else { return }
         prepending = true
-        if feed.rows.count > limit {
-            limit += Self.page
+        let begin = drawn.begin
+        if begin > 0 {
+            // A page more above the rows drawn, which a turn shown whole may
+            // begin before the last `limit`.
+            limit = feed.rows.count - begin + Self.page
             settle(grew: true)
         } else {
             let before = feed.rows.count
@@ -582,15 +593,25 @@ private final class Rest {
 /// are the very same array, and the list's view runs again at each change
 /// of its own state (the end reached or left, the field's height…).
 private final class TurnPieces {
-    private var rows: ArraySlice<TranscriptRow> = []
-    private var openEnd = false
-    private var made: [TurnPiece] = []
+    private struct Asked: Equatable {
+        var cut: Int
+        var openEnd: Bool
+        var older: Bool
+        var wholeTurn: Bool
+    }
 
-    func pieces(_ rows: ArraySlice<TranscriptRow>, openEnd: Bool) -> [TurnPiece] {
-        if openEnd != self.openEnd || rows != self.rows {
+    private var rows: [TranscriptRow] = []
+    private var asked: Asked?
+    private var made: (begin: Int, pieces: [TurnPiece]) = (0, [])
+
+    /// `TranscriptRow.lastPieces`. The same rows array, handed over again,
+    /// compares at once.
+    func pieces(_ rows: [TranscriptRow], from cut: Int, openEnd: Bool, older: Bool, wholeTurn: Bool) -> (begin: Int, pieces: [TurnPiece]) {
+        let asked = Asked(cut: max(0, cut), openEnd: openEnd, older: older, wholeTurn: wholeTurn)
+        if asked != self.asked || rows != self.rows {
             self.rows = rows
-            self.openEnd = openEnd
-            made = TranscriptRow.pieces(rows, openEnd: openEnd)
+            self.asked = asked
+            made = TranscriptRow.lastPieces(rows, from: asked.cut, openEnd: openEnd, older: older, wholeTurn: wholeTurn)
         }
         return made
     }

@@ -489,6 +489,18 @@ final class ComposerTextView: NSTextView {
         super.paste(sender)
     }
 
+    /// A text view greys out Paste when the clipboard holds only a picture
+    /// (a screenshot, an image copied in an app), so ⌘V would never reach
+    /// `paste`. Checks the types only: menus ask this often.
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(paste(_:)), isEditable, onImages != nil,
+           NSPasteboard.general.availableType(from: [.png, .tiff]) != nil
+        {
+            return true
+        }
+        return super.validateUserInterfaceItem(item)
+    }
+
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
         let pb = sender.draggingPasteboard
         if isEditable, takesPictures, let onImages, let pictures = PendingImage.read(from: pb, filesOnly: true) {

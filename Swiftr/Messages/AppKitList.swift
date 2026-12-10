@@ -150,6 +150,7 @@ final class AppKitListView: NSScrollView {
         super.init(frame: .zero)
         clip.willScroll = { [weak self] in self?.willScroll() }
         clip.isMoving = { [motion] in motion.moving }
+        clip.isFollowing = { [weak self] in self?.following ?? false }
         // Weak: the clip view already holds the motion.
         motion.stopped = { [weak clip] in clip?.caughtUp() }
         contentView = clip
@@ -373,12 +374,30 @@ final class AppKitListView: NSScrollView {
 final class AppKitListClip: NSClipView {
     var willScroll: () -> Void = {}
     var isMoving: () -> Bool = { false }
+    /// The list moving itself: to the end as rows come, into a new size.
+    var isFollowing: () -> Bool = { false }
     private var skipped = false
+    private var placing = false
 
     override func scroll(to newOrigin: NSPoint) {
         // Before the move, so that its first step waits too.
         willScroll()
-        super.scroll(to: newOrigin)
+        // AppKit's own move shows the scroll bar a moment, as a scroll by
+        // hand does; the list's own moves leave it hidden, or it would show
+        // with each row of a turn. AppKit's correction after the rows'
+        // height changes comes this way too.
+        guard isFollowing() else { return super.scroll(to: newOrigin) }
+        placing = true
+        setBoundsOrigin(newOrigin)
+        placing = false
+        (superview as? NSScrollView)?.reflectScrolledClipView(self)
+    }
+
+    /// Where the list's own move puts it: the limit AppKit works out lags
+    /// behind rows that just grew (`AppKitListView.endY`), and AppKit's
+    /// own move never asks it.
+    override func constrainBoundsRect(_ proposedBounds: NSRect) -> NSRect {
+        placing ? proposedBounds : super.constrainBoundsRect(proposedBounds)
     }
 
     /// Whether AppKit's notice waits (see `AppKitListHooks`).

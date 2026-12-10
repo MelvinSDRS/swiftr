@@ -49,11 +49,12 @@ extension ScreenPrompt {
     }
 
     /// The model picker from its `Select model` line down to its hint
-    /// (`… · Esc to cancel`); nil when the screen shows none.
+    /// (`… · Esc to cancel`, `… · esc to cancel` since 2.1.341); nil when
+    /// the screen shows none.
     static func modelPicker(_ lines: [String]) -> ScreenPrompt? {
         func trim(_ s: String) -> String { s.trimmingCharacters(in: .whitespaces) }
         guard let top = lines.lastIndex(where: { trim($0) == "Select model" }),
-              let hint = lines.indices.last(where: { $0 > top && trim(lines[$0]).hasSuffix("Esc to cancel") })
+              let hint = lines.indices.last(where: { $0 > top && trim(lines[$0]).lowercased().hasSuffix("esc to cancel") })
         else { return nil }
         var picker = ModelPicker()
         var options: [Option] = []

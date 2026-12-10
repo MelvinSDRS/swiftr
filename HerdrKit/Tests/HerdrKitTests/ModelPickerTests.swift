@@ -158,6 +158,35 @@ struct ModelPickerTests {
         #expect(p.pickerMoves(to: 7) == ["down", "down"])
     }
 
+    /// 2.1.341 (read live, 2026-12-10): the hint in lower case, a price
+    /// after each model's words. Before, the picker went unseen and its
+    /// card stayed on its loading look.
+    @Test func lowerCaseHintIn2_1_341() throws {
+        let screen = """
+        ────────────────────────────────────────────────────────────────────────────────────────────────
+          Select model
+          Your pick is the default for new sessions. For other models, use --model.
+
+          ❯ 1. Default (recommended) ✔  Use the default model (currently Opus 5.5) · $4/$20 per Mtok
+            2. Opus                     Opus 5.5 · Best for everyday, complex tasks · $4/$20 per Mtok
+            3. Fable                    Fable 5.2 · Most capable for your hardest and longest-running tasks · $8/$40 per Mtok
+            4. Sonnet                   Sonnet 5.5 · Efficient for routine tasks · $2/$10 per Mtok
+            5. Haiku                    Haiku 5.5 · Fastest for quick answers · $0.10/$0.50 per Mtok
+
+          ◐ Medium effort (default) ←/→ to adjust
+
+          ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel
+        """
+        let p = try #require(ScreenPrompt.parse(screen: screen))
+        let m = try #require(p.modelPicker)
+        #expect(p.options.map(\.label) == ["Default (recommended)", "Opus", "Fable", "Sonnet", "Haiku"])
+        #expect(p.options[0].checked == true && p.options[0].focused)
+        #expect(p.footer == "↑/↓ to navigate · s to use this session only · enter to save · esc to cancel")
+        #expect(m.effort == "Medium" && m.effortIsDefault)
+        #expect(m.about == "Your pick is the default for new sessions.")
+        #expect(p.pickerMoves(to: 3) == ["down", "down"])
+    }
+
     /// Other pickers and prompts are not this one.
     @Test func otherScreensAreNot() {
         let permission = """

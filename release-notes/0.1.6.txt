@@ -1,2 +1,17 @@
 What's New
+• Select text across a whole conversation in Messages, and copy it all with ⌘A and ⌘C.
 • The Dock icon counts the agents that need you or are done, until you look at them.
+• Right-click an agent or a tab to mark it unread, pin it or rename it.
+• Close a tab or an agent with the mouse's middle button, as in a browser.
+
+Improvements
+• Find in Messages marks each match in the text and scrolls to it, as a browser does.
+• Long conversations scroll more smoothly, and sidebars slide in and out without stutter.
+• Long messages Claude Code writes mid-turn stay in view when the turn folds.
+• The tab strip keeps the active tab in view.
+
+Bug Fixes
+• Claude Code 2.1.339's questions and 2.1.341's model picker show as cards again.
+• A picture alone on the clipboard pastes into the Messages field.
+• Claude panes follow the conversation after /fork and /resume, and bring it back after sleep.
+• Turns no longer open then fold as you scroll up, and new Codex chats stay separate.

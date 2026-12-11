@@ -19,25 +19,27 @@ nonisolated struct TerminalTheme: Codable, Equatable, Sendable {
                "#585b70", "#f7aec2", "#c2ecbf", "#fcd682", "#aeccfc", "#f398da", "#b1eae1", "#a6adc8"]
     )
 
-    /// Swiftr's own theme in dark: herdr's Graphite, as herdr-app and Herdr for
-    /// iOS draw it.
-    static let graphite = TerminalTheme(
-        background: "#17191d", foreground: "#d2d4d9", selection: "#394454", cursor: "#d2d4d9",
+    /// Swiftr's own theme in dark: the Codex app's grays (its window's
+    /// surface and ink, Send in the ink, its selection), herdr's Graphite
+    /// for the sixteen colors.
+    static let swiftrDark = TerminalTheme(
+        background: "#111111", foreground: "#fcfcfc", selection: "#324d6d", cursor: "#fcfcfc",
         ansi: ["#45484f", "#dc8c95", "#a6bd91", "#d8be87", "#96b2d7", "#b5a2ce", "#8cbdc3", "#d2d4d9",
                "#818793", "#f0a5ad", "#bad5a2", "#ead2a1", "#b0cbef", "#cbb7e6", "#a4d5db", "#f0f0f2"],
-        accent: "#96b2d7"
+        accent: "#fcfcfc"
     )
 
-    /// Swiftr's own theme in light: herdr's Paper.
-    static let paper = TerminalTheme(
-        background: "#ffffff", foreground: "#25272c", selection: "#cfdcf5", cursor: "#25272c",
+    /// Swiftr's own theme in light: the Codex app's, herdr's Paper for the
+    /// sixteen colors.
+    static let swiftrLight = TerminalTheme(
+        background: "#ffffff", foreground: "#0d0d0d", selection: "#c3dcfc", cursor: "#0d0d0d",
         ansi: ["#25272c", "#c62a2a", "#1a7f37", "#8f5d00", "#1f62d0", "#7a45c8", "#0f6f74", "#5f6068",
                "#7b7e87", "#d1242f", "#1f883d", "#9a6700", "#0969da", "#8250df", "#1b7c83", "#111214"],
-        accent: "#1f62d0"
+        accent: "#0d0d0d"
     )
 
     /// Swiftr's theme for a light or dark app.
-    static func swiftr(dark: Bool) -> TerminalTheme { dark ? graphite : paper }
+    static func swiftr(dark: Bool) -> TerminalTheme { dark ? swiftrDark : swiftrLight }
 
     var backgroundColor: NSColor { NSColor(hex: background) ?? .black }
     var foregroundColor: NSColor { NSColor(hex: foreground) ?? .white }

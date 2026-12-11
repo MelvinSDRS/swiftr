@@ -65,7 +65,7 @@ struct AppearanceSettings: View {
 
     private func themeNote(_ name: String) -> String {
         if name == Preferences.swiftrThemeName {
-            return "Swiftr's theme takes herdr's Graphite and Paper colors and turns dark or light with the app, in terminals and in Messages. For Claude Code to follow, pick Auto in its /theme."
+            return "Swiftr's theme takes the Codex app's colors and turns dark or light with the app, in terminals and in Messages. For Claude Code to follow, pick Auto in its /theme."
         }
         return "This theme keeps its colors in light and dark; Swiftr's turns with the app. A theme is a JSON file in herdr-app's format, in the themes folder."
     }

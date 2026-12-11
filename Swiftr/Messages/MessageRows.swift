@@ -44,7 +44,7 @@ enum ChatStyle {
     static let stepText = Color.primary.opacity(0.62)
 
     /// White on the accent, as on Apple's buttons; black on a light one,
-    /// such as Graphite's pale blue.
+    /// such as Swiftr's dark theme's white Send.
     static func ink(on color: Color.Resolved) -> Color {
         let light = 0.2126 * Double(color.linearRed) + 0.7152 * Double(color.linearGreen) + 0.0722 * Double(color.linearBlue)
         return light > 0.4 ? .black : .white
@@ -497,8 +497,7 @@ enum CodeFont {
 struct PromptBubble: View {
     @Environment(\.agentName) private var agentName
     @Environment(\.transcriptFeed) private var feed
-    @Environment(\.themeAccent) private var themeAccent
-    @Environment(\.self) private var environment
+    @Environment(\.paneBackground) private var paneBackground
     let text: String
     let images: Int
     /// The pictures, as files: fewer than `images` when some weren't kept.
@@ -564,12 +563,10 @@ struct PromptBubble: View {
                                 .strokeBorder(Color.primary.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                         }
                     } else {
-                        // In the Send button's color: the theme's accent, else the
-                        // Mac's; a drop of glass filled with it, as that button.
-                        let fill = themeAccent ?? Color.accentColor
+                        // As the Codex app's: the pane's color with 5% of the
+                        // text's over it; a drop of glass.
                         bubble
-                            .foregroundStyle(ChatStyle.ink(on: fill.resolve(in: environment)))
-                            .background(fill, in: .rect(cornerRadius: corner))
+                            .background(BubbleFill(base: paneBackground), in: .rect(cornerRadius: corner))
                             .paneGlass(.regular, in: .rect(cornerRadius: corner))
                     }
                 }
@@ -1338,13 +1335,23 @@ private struct PopoverSurface: ViewModifier {
     }
 }
 
-/// The surface's color: the pane's with 13% white over it in dark, white
-/// in light.
+/// The surface's color: the pane's with 12% white over it in dark (the
+/// Codex app's field), white in light.
 struct SurfaceFill: ShapeStyle {
     let base: Color
 
     func resolve(in environment: EnvironmentValues) -> Color {
-        environment.colorScheme == .dark ? base.mix(with: .white, by: 0.13, in: .device) : .white
+        environment.colorScheme == .dark ? base.mix(with: .white, by: 0.12, in: .device) : .white
+    }
+}
+
+/// The person's bubble, as the Codex app's: the pane's color with 5% of
+/// the text's over it.
+struct BubbleFill: ShapeStyle {
+    let base: Color
+
+    func resolve(in environment: EnvironmentValues) -> Color {
+        base.mix(with: environment.colorScheme == .dark ? .white : .black, by: 0.05, in: .device)
     }
 }
 

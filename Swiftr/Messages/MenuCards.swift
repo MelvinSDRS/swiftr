@@ -51,12 +51,13 @@ struct CardKeyCap: View {
     let size: Double
     var active = false
     @Environment(\.themeAccent) private var themeAccent
+    @Environment(\.self) private var environment
 
     var body: some View {
         let accent = themeAccent ?? .accentColor
         Text(key)
             .font(.system(size: size * 0.7, weight: .semibold).monospacedDigit())
-            .foregroundStyle(active ? AnyShapeStyle(Color.white) : AnyShapeStyle(.secondary))
+            .foregroundStyle(active ? AnyShapeStyle(ChatStyle.ink(on: accent.resolve(in: environment))) : AnyShapeStyle(.secondary))
             .frame(minWidth: size * 1.4, minHeight: size * 1.4)
             .background(active ? AnyShapeStyle(accent) : AnyShapeStyle(Color.primary.opacity(0.07)), in: .rect(cornerRadius: size * 0.34))
             .overlay {

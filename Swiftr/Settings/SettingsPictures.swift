@@ -217,8 +217,8 @@ private struct ThemePicture: View {
     var body: some View {
         let family = model.prefs.fontName
         if name == Preferences.swiftrThemeName {
-            ThemeSwatch(theme: .paper, family: family)
-                .overlay { ThemeSwatch(theme: .graphite, family: family).mask { SlantHalf() } }
+            ThemeSwatch(theme: .swiftrLight, family: family)
+                .overlay { ThemeSwatch(theme: .swiftrDark, family: family).mask { SlantHalf() } }
         } else if let theme = model.prefs.themes[name] {
             ThemeSwatch(theme: theme, family: family)
         }

@@ -54,7 +54,13 @@ struct AppKitList<Content: View, Geometry: Equatable>: NSViewRepresentable {
         view.moved = { [geometry, changed] scroll in
             let new = geometry(scroll)
             defer { coordinator.last = new }
-            if let old = coordinator.last, old != new { changed(old, new) }
+            // The first counts too: a list too short to scroll may report
+            // nothing else, and only this one tells the pane its top shows.
+            if let old = coordinator.last {
+                if old != new { changed(old, new) }
+            } else {
+                changed(new, new)
+            }
         }
         view.leftEnd = {
             // Set to the end again, it brings the end back.

@@ -181,7 +181,10 @@ private struct MessageList: View {
         found
             .onChange(of: query) { search(fromEnd: true) }
             .onChange(of: feed.rows.count) { if finding { search(fromEnd: false) } }
-            .onChange(of: feed.appended) { follow() }
+            .onChange(of: feed.appended) {
+                follow()
+                olderOnceLaidOut()
+            }
             .onChange(of: working) { follow() }
             .onChange(of: feed.waiting) { follow() }
             .onChange(of: feed.rows.last?.id) { before, _ in
@@ -193,7 +196,9 @@ private struct MessageList: View {
                 if added > 0, feed.rows.count > limit { limit += added }
             }
             .onChange(of: feed.session) { limit = Self.page }
-            .onChange(of: feed.phase) { if nearTop { older() } }
+            .onChange(of: feed.phase) { olderOnceLaidOut() }
+            // `open` learns whether older lines are left only after the rows.
+            .onChange(of: feed.atStart) { olderOnceLaidOut() }
     }
 
     /// The rows with Find's bar over them, and what brings a row into view.
@@ -585,6 +590,17 @@ private struct MessageList: View {
         }
     }
 
+    /// The feed read more: once the list has laid out its rows and said
+    /// where its top is, older rows come if that top shows. A list too
+    /// short to scroll never moves, so only this asks for them; asked at
+    /// once, a list still empty a moment ago would ask too.
+    private func olderOnceLaidOut() {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            if nearTop { older() }
+        }
+    }
+
     /// Back at the end for a moment, the older rows drawn on the way up go:
     /// each row drawn costs every frame of a scroll, and every row that comes.
     /// They come back as before when the top nears again. Not while words
@@ -942,6 +958,12 @@ private struct ListGeometry: Equatable {
     var step: Int?
     #if DEBUG
     var detail = ""
+
+    /// As a Release build compares them: `detail` changes at every report,
+    /// which hid a list that reported nothing new (a short one, still).
+    static func == (a: Self, b: Self) -> Bool {
+        a.atEnd == b.atEnd && a.height == b.height && a.nearTop == b.nearTop && a.step == b.step
+    }
     #endif
 }
 

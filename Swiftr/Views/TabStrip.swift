@@ -12,25 +12,7 @@ struct TabStrip: View {
     /// On the card, in the terminals' light or dark; else on the window's
     /// frame, in the window's.
     let onCard: Bool
-    @State private var drag: TabDrag?
-    /// Where each tab's chip sits in the strip.
-    @State private var frames: [String: CGRect] = [:]
-    /// The chips' width, padding included: the strip takes no more, so the
-    /// row past the last tab still drags the window.
-    @State private var tabsWidth: CGFloat?
-    /// The strip's ends past which more tabs wait: they fade out there
-    /// rather than stop short.
-    @State private var hidden = HiddenEnds()
-    /// The strip's scroll view, which follows the shown tab.
-    @State private var scroll = StripScroll()
-    /// What the strip last brought into view.
-    @State private var followed = Followed()
 
-    private static let spacing: CGFloat = 3
-    /// The room before the first tab and after the last.
-    fileprivate static let inset: CGFloat = 8
-    /// How far in from an end the tabs fade out.
-    fileprivate static let fade: CGFloat = 28
     /// A button of the row's glass groups, as big as the toolbar's were.
     static let button = CGSize(width: 32, height: 28)
 
@@ -67,8 +49,8 @@ struct TabStrip: View {
                     .padding(.leading, 4)
             }
             if model.prefs.showsTabBar {
-                tabs
-                    .frame(maxWidth: tabsWidth ?? .infinity)
+                SpaceTabs(space: space)
+                    .id(space.id)
                     // All the room the tabs need before the space after them.
                     .layoutPriority(1)
             }
@@ -144,14 +126,47 @@ struct TabStrip: View {
             .frame(width: Self.button.width, height: Self.button.height)
             .contentShape(Rectangle())
     }
+}
 
-    private var tabs: some View {
+/// Each space owns its measurements, scroll position and selection animation.
+private struct SpaceTabs: View {
+    @Environment(AppModel.self) private var model
+    let space: SpaceItem
+    @Namespace private var selection
+    @State private var drag: TabDrag?
+    /// Where each tab's chip sits in the strip.
+    @State private var frames: [String: CGRect] = [:]
+    /// The chips' width, padding included: the strip takes no more, so the
+    /// row past the last tab still drags the window.
+    @State private var tabsWidth: CGFloat?
+    /// The strip's ends past which more tabs wait: they fade out there
+    /// rather than stop short.
+    @State private var hidden = HiddenEnds()
+    /// The strip's scroll view, which follows the shown tab.
+    @State private var scroll = StripScroll()
+    /// What the strip last brought into view.
+    @State private var followed = Followed()
+
+    private static let spacing: CGFloat = 3
+    /// The room before the first tab and after the last.
+    fileprivate static let inset: CGFloat = 8
+    /// How far in from an end the tabs fade out.
+    fileprivate static let fade: CGFloat = 28
+
+    var body: some View {
         let active = model.activeTab(in: space)?.id
         return ScrollView(.horizontal) {
             HStack(spacing: Self.spacing) {
                 ForEach(Array(space.tabs.enumerated()), id: \.element.id) { index, tab in
                     let dragged = drag?.id == tab.id
                     TabChip(space: space, tab: tab, index: index, active: tab.id == active)
+                        .matchedGeometryEffect(id: tab.id, in: selection)
+                        .simultaneousGesture(dragGesture(for: tab, at: index))
+                        // Lift the chip above the titles it crosses.
+                        .glassEffect(dragged ? .regular : .identity, in: .capsule)
+                        .animation(nil, value: dragged)
+                        .offset(x: drag?.offset(of: index, spacing: Self.spacing) ?? 0)
+                        // Outside the offset, measure the unshifted slot for scrolling and reordering.
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TabDrag.strip)) } action: { old, new in
                             frames[tab.id] = new
                             let shown = tab.id == followed.tab && space.id == followed.space
@@ -164,16 +179,25 @@ struct TabStrip: View {
                                 DispatchQueue.main.async { follow(Waiting(tab: tab.id, slide: true)) }
                             }
                         }
-                        .simultaneousGesture(dragGesture(for: tab, at: index))
-                        // Lifted while dragged; the shown tab has the strip's glass.
-                        .glassEffect(dragged && tab.id != active ? .regular : .identity, in: .capsule)
-                        .offset(x: drag?.offset(of: index, spacing: Self.spacing) ?? 0)
                         .zIndex(dragged ? 1 : 0)
                         // The others step aside; the dragged one stays under the pointer.
                         .animation(dragged ? nil : .easeOut(duration: 0.15), value: drag?.to)
                 }
             }
-            .background(alignment: .topLeading) { selection(under: active) }
+            // Follow the chip in the same layout pass. Only a change of
+            // selection slides the glass independently of the chip.
+            .background {
+                if let active {
+                    Color.clear
+                        .glassEffect(.regular, in: .capsule)
+                        .matchedGeometryEffect(id: active, in: selection, isSource: false)
+                        .animation(.smooth(duration: 0.3), value: active)
+                        // While lifted, the chip supplies its own glass.
+                        // Keep this one in place for the handoff at drop.
+                        .opacity(drag?.id == active ? 0 : 1)
+                        .animation(nil, value: drag?.id)
+                }
+            }
             .coordinateSpace(.named(TabDrag.strip))
             .padding(.horizontal, Self.inset)
             .padding(.vertical, 4)
@@ -202,6 +226,7 @@ struct TabStrip: View {
             DispatchQueue.main.async { follow(Waiting(tab: tab, slide: slide)) }
         }
         .mask { fadeMask }
+        .frame(maxWidth: tabsWidth ?? .infinity)
     }
 
     /// The space's shown tab, once the strip has it; nil while it is on its way.
@@ -242,20 +267,6 @@ struct TabStrip: View {
             Color.black.opacity(faded ? 0 : 1)
         }
         .frame(width: Self.fade)
-    }
-
-    /// The glass under the shown tab: one piece for the whole strip, so that
-    /// it slides from tab to tab rather than fading out on one and in on the
-    /// other. It follows a dragged tab under the pointer.
-    @ViewBuilder private func selection(under active: String?) -> some View {
-        if let active, let index = space.tabs.firstIndex(where: { $0.id == active }), let frame = frames[active] {
-            let place = frame.offsetBy(dx: drag?.offset(of: index, spacing: Self.spacing) ?? 0, dy: 0)
-            Color.clear
-                .frame(width: place.width, height: place.height)
-                .glassEffect(.regular, in: .capsule)
-                .offset(x: place.minX, y: place.minY)
-                .animation(drag?.from == index ? nil : .smooth(duration: 0.3), value: place)
-        }
     }
 
     private func dragGesture(for tab: LayoutTab, at index: Int) -> some Gesture {
@@ -444,11 +455,11 @@ private final class StripScroll {
         width = clip.bounds.width
         var shown = shown(clip)
         let from = shown.minX
-        let fade = TabStrip.fade
+        let fade = SpaceTabs.fade
         if chip.upperBound + fade > shown.maxX { shown.origin.x = chip.upperBound + fade - shown.width }
         if chip.lowerBound - fade < shown.minX { shown.origin.x = chip.lowerBound - fade }
         let origin = clip.constrainBoundsRect(shown).origin
-        let held = chip.upperBound + TabStrip.inset <= tabs.frame.width + 1
+        let held = chip.upperBound + SpaceTabs.inset <= tabs.frame.width + 1
         if abs(origin.x - from) > 0.5 {
             // A new slide, or none, takes over from one that runs.
             heading = slide ? (origin.x, .now + 0.3) : nil

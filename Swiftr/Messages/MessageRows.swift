@@ -319,6 +319,8 @@ private struct PlanRow: View {
 extension EnvironmentValues {
     /// The theme's accent, for the Send button; nil for the Mac's.
     @Entry var themeAccent: Color? = nil
+    /// The theme's color for the person's bubbles; nil for the Mac's accent.
+    @Entry var themeBubble: Color? = nil
     /// The pane's own color, under the field, the cards and the menus,
     /// which are solid (`paneSurface`).
     @Entry var paneBackground: Color = Color(nsColor: .windowBackgroundColor)
@@ -497,7 +499,8 @@ enum CodeFont {
 struct PromptBubble: View {
     @Environment(\.agentName) private var agentName
     @Environment(\.transcriptFeed) private var feed
-    @Environment(\.paneBackground) private var paneBackground
+    @Environment(\.themeBubble) private var themeBubble
+    @Environment(\.self) private var environment
     let text: String
     let images: Int
     /// The pictures, as files: fewer than `images` when some weren't kept.
@@ -563,10 +566,12 @@ struct PromptBubble: View {
                                 .strokeBorder(Color.primary.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                         }
                     } else {
-                        // As the Codex app's: the pane's color with 5% of the
-                        // text's over it; a drop of glass.
+                        // The theme's bubble color, else the Mac's accent; a
+                        // drop of glass filled with it.
+                        let fill = themeBubble ?? Color.accentColor
                         bubble
-                            .background(BubbleFill(base: paneBackground), in: .rect(cornerRadius: corner))
+                            .foregroundStyle(ChatStyle.ink(on: fill.resolve(in: environment)))
+                            .background(fill, in: .rect(cornerRadius: corner))
                             .paneGlass(.regular, in: .rect(cornerRadius: corner))
                     }
                 }
@@ -1342,16 +1347,6 @@ struct SurfaceFill: ShapeStyle {
 
     func resolve(in environment: EnvironmentValues) -> Color {
         environment.colorScheme == .dark ? base.mix(with: .white, by: 0.12, in: .device) : .white
-    }
-}
-
-/// The person's bubble, as the Codex app's: the pane's color with 5% of
-/// the text's over it.
-struct BubbleFill: ShapeStyle {
-    let base: Color
-
-    func resolve(in environment: EnvironmentValues) -> Color {
-        base.mix(with: environment.colorScheme == .dark ? .white : .black, by: 0.05, in: .device)
     }
 }
 

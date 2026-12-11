@@ -1321,6 +1321,7 @@ enum DebugHooks {
             .environment(model)
             .environment(\.colorScheme, theme.isDark ? .dark : .light)
             .environment(\.themeAccent, theme.accentColor.map { Color(nsColor: $0) })
+            .environment(\.themeBubble, theme.bubbleColor.map { Color(nsColor: $0) })
             .environment(\.codeFamily, model.prefs.fontName)
             .environment(\.agentName, feed.agentName)
             .environment(\.reusePrompt, noop)

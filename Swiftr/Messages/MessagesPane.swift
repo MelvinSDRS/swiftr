@@ -32,6 +32,7 @@ struct MessagesPane: View {
             .foregroundStyle(Color(nsColor: model.prefs.theme.foregroundColor))
             .environment(\.colorScheme, model.prefs.theme.isDark ? .dark : .light)
             .environment(\.themeAccent, model.prefs.theme.accentColor.map { Color(nsColor: $0) })
+            .environment(\.themeBubble, model.prefs.theme.bubbleColor.map { Color(nsColor: $0) })
             .environment(\.paneBackground, Color(nsColor: model.prefs.theme.backgroundColor))
             .environment(\.codeFamily, model.prefs.fontName)
             .environment(\.agentName, feed.agentName)

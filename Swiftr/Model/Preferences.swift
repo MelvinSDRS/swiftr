@@ -12,6 +12,8 @@ nonisolated struct TerminalTheme: Codable, Equatable, Sendable {
     /// What Messages fills the Send button with; without it, the Mac's
     /// accent color.
     var accent: String? = nil
+    /// What Messages fills the person's bubbles with; without it, the accent.
+    var bubble: String? = nil
 
     static let catppuccinMocha = TerminalTheme(
         background: "#1e1e2e", foreground: "#cdd6f4", selection: "#585b70", cursor: "#f5e0dc",
@@ -21,21 +23,21 @@ nonisolated struct TerminalTheme: Codable, Equatable, Sendable {
 
     /// Swiftr's own theme in dark: the Codex app's grays (its window's
     /// surface and ink, Send in the ink, its selection), herdr's Graphite
-    /// for the sixteen colors.
+    /// for the sixteen colors and the bubbles' blue.
     static let swiftrDark = TerminalTheme(
         background: "#111111", foreground: "#fcfcfc", selection: "#324d6d", cursor: "#fcfcfc",
         ansi: ["#45484f", "#dc8c95", "#a6bd91", "#d8be87", "#96b2d7", "#b5a2ce", "#8cbdc3", "#d2d4d9",
                "#818793", "#f0a5ad", "#bad5a2", "#ead2a1", "#b0cbef", "#cbb7e6", "#a4d5db", "#f0f0f2"],
-        accent: "#fcfcfc"
+        accent: "#fcfcfc", bubble: "#96b2d7"
     )
 
     /// Swiftr's own theme in light: the Codex app's, herdr's Paper for the
-    /// sixteen colors.
+    /// sixteen colors and the bubbles' blue.
     static let swiftrLight = TerminalTheme(
         background: "#ffffff", foreground: "#0d0d0d", selection: "#c3dcfc", cursor: "#0d0d0d",
         ansi: ["#25272c", "#c62a2a", "#1a7f37", "#8f5d00", "#1f62d0", "#7a45c8", "#0f6f74", "#5f6068",
                "#7b7e87", "#d1242f", "#1f883d", "#9a6700", "#0969da", "#8250df", "#1b7c83", "#111214"],
-        accent: "#0d0d0d"
+        accent: "#0d0d0d", bubble: "#1f62d0"
     )
 
     /// Swiftr's theme for a light or dark app.
@@ -46,6 +48,7 @@ nonisolated struct TerminalTheme: Codable, Equatable, Sendable {
     var cursorColor: NSColor { cursor.flatMap { NSColor(hex: $0) } ?? foregroundColor }
     var selectionColor: NSColor { selection.flatMap { NSColor(hex: $0) } ?? NSColor.selectedTextBackgroundColor }
     var accentColor: NSColor? { accent.flatMap { NSColor(hex: $0) } }
+    var bubbleColor: NSColor? { bubble.flatMap { NSColor(hex: $0) } ?? accentColor }
 
     /// Whether text on this background should be light.
     var isDark: Bool {

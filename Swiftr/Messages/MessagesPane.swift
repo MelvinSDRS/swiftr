@@ -27,6 +27,9 @@ struct MessagesPane: View {
                 PaneBottom(feed: feed, address: address, paneID: paneID, context: context, status: status, size: size, folder: folder)
             }
             .background(Color(nsColor: model.prefs.theme.backgroundColor))
+            // The theme's text color, as the Codex app writes in its ink, not
+            // the Mac's label color (85% white).
+            .foregroundStyle(Color(nsColor: model.prefs.theme.foregroundColor))
             .environment(\.colorScheme, model.prefs.theme.isDark ? .dark : .light)
             .environment(\.themeAccent, model.prefs.theme.accentColor.map { Color(nsColor: $0) })
             .environment(\.paneBackground, Color(nsColor: model.prefs.theme.backgroundColor))
@@ -1408,6 +1411,7 @@ private struct Composer: View {
         RenderStandIn {
             ComposerField(
                 text: draft, size: size, enabled: running && !blocked, dark: model.prefs.theme.isDark,
+                ink: model.prefs.theme.foregroundColor,
                 // Not once the pane shows its terminal again: this view is
                 // kept, still in the window while it leaves, and would take
                 // back the keyboard the terminal just took.

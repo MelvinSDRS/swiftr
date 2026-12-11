@@ -176,6 +176,8 @@ struct ComposerField: NSViewRepresentable {
     let size: Double
     let enabled: Bool
     let dark: Bool
+    /// The text's color: the theme's.
+    var ink: NSColor = .labelColor
     /// The model asks the focused pane to take the keyboard when this changes.
     let focusTick: Int
     let wantsFocus: Bool
@@ -266,12 +268,12 @@ struct ComposerField: NSViewRepresentable {
     /// Font, colors and light or dark as the pane's theme has them.
     private func style(_ view: ComposerTextView, in scroll: NSScrollView) {
         let font = NSFont.systemFont(ofSize: size)
-        let color: NSColor = enabled ? .labelColor : .secondaryLabelColor
+        let color: NSColor = enabled ? ink : .secondaryLabelColor
         if view.font != font { view.font = font }
         if view.textColor != color { view.textColor = color }
         if view.isEditable != enabled { view.isEditable = enabled }
         view.isSelectable = true
-        view.insertionPointColor = .labelColor
+        view.insertionPointColor = ink
         view.typingAttributes = [.font: font, .foregroundColor: color]
         // SwiftUI's color scheme doesn't reach AppKit views: the theme may be
         // dark while macOS is light.

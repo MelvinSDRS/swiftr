@@ -1,0 +1,13 @@
+What's New
+• Add your own panels with mods in herdr-app's format.
+• Images Claude Code sends appear in a gallery at the end of its reply.
+
+Improvements
+• Claude Code's permission and effort menus show the active settings and their keyboard shortcuts.
+• Double-click beside the tabs to zoom the window.
+• Update checks for herdr-core retry once after a timeout or a lost connection.
+
+Bug Fixes
+• Quick Look stops at the first and last image when you use the arrow keys.
+• Swiftr reopens its window at the saved size.
+• Pressing Esc just after sending a message stops the turn and brings the message back.

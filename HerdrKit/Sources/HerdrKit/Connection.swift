@@ -268,10 +268,12 @@ public final class CoreConnection: Sendable {
         let size = 256 * 1024
         let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: size, alignment: 16)
         defer { buffer.deallocate() }
+        // This thread never ends, so its own autorelease pool never drains:
+        // each frame gets one, or every JSON it decodes stays in memory.
         do {
             if !leftover.isEmpty {
                 leftover.withUnsafeBytes { reader.append($0) }
-                while let frame = try reader.next() { dispatch(frame) }
+                while let frame = try reader.next() { autoreleasepool { dispatch(frame) } }
             }
             while true {
                 let n = transport.read(into: buffer)
@@ -280,7 +282,7 @@ public final class CoreConnection: Sendable {
                     break
                 }
                 reader.append(UnsafeRawBufferPointer(rebasing: buffer[0 ..< n]))
-                while let frame = try reader.next() { dispatch(frame) }
+                while let frame = try reader.next() { autoreleasepool { dispatch(frame) } }
             }
         } catch {
             why = "\(error)"

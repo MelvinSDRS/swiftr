@@ -16,19 +16,21 @@ final class DictationEngine {
     /// those of the passes Settings keeps on whose model is here.
     struct Models: Equatable {
         var speech: String
+        var speechModel: DictationSpeechModel
         var vocabulary: String?
         var tidy: String?
     }
 
     static var models: Models? {
         let library = DictationLibrary.shared
-        guard library.isInstalled(DictationCatalog.speech) else { return nil }
+        guard let speech = library.activeSpeech, let speechModel = DictationSpeechModel(rawValue: speech.id) else { return nil }
         func folder(_ model: DictationModel) -> String? {
             library.isInstalled(model) ? DictationLibrary.folder(model).path : nil
         }
-        return Models(speech: DictationLibrary.folder(DictationCatalog.speech).path,
-                      vocabulary: folder(DictationCatalog.vocabulary),
-                      tidy: Dictation.tidies ? folder(DictationCatalog.tidy) : nil)
+        let usesParakeet = speechModel == .parakeetUltra
+        return Models(speech: DictationLibrary.folder(speech).path, speechModel: speechModel,
+                      vocabulary: DictationCatalog.checksNames(speech) ? folder(DictationCatalog.vocabulary) : nil,
+                      tidy: usesParakeet && Dictation.tidies ? folder(DictationCatalog.tidy) : nil)
     }
 
     /// Loads `model` and runs it once: the first time, the Neural Engine
@@ -37,7 +39,9 @@ final class DictationEngine {
         var request = DictationRequest(op: .prepare, job: 0)
         let folder = DictationLibrary.folder(model).path
         switch model.role {
-        case .speech: request.speech = folder
+        case .speech:
+            request.speech = folder
+            request.speechModel = DictationSpeechModel(rawValue: model.id)
         case .vocabulary: request.vocabularyModel = folder
         case .tidy: request.tidyModel = folder
         }
@@ -49,7 +53,8 @@ final class DictationEngine {
     func warmUp() {
         guard let models = Self.models else { return }
         jobs += 1
-        try? send(DictationRequest(op: .prepare, job: jobs, speech: models.speech, vocabularyModel: models.vocabulary, tidyModel: models.tidy))
+        try? send(DictationRequest(op: .prepare, job: jobs, speech: models.speech, speechModel: models.speechModel,
+                                   vocabularyModel: models.vocabulary, tidyModel: models.tidy))
     }
 
     /// The text `samples` (mono, 16 kHz) say, written as `terms` spell
@@ -57,8 +62,47 @@ final class DictationEngine {
     func transcribe(_ samples: [Float], terms: [String]) async throws -> DictationEvent {
         guard let models = Self.models else { throw EngineError.noModel }
         let audio = samples.withUnsafeBufferPointer { Data(buffer: $0) }
-        return try await ask(DictationRequest(op: .transcribe, job: 0, speech: models.speech, vocabularyModel: models.vocabulary,
-                                              tidyModel: models.tidy, audio: audio, terms: terms))
+        return try await ask(DictationRequest(op: .transcribe, job: 0, speech: models.speech, speechModel: models.speechModel,
+                                              vocabularyModel: models.vocabulary, tidyModel: models.tidy, audio: audio, terms: terms))
+    }
+
+    // MARK: Heard while said
+
+    /// Whether the speech model hears a dictation while it's said: Nano, on
+    /// the GPU. The others hear it all at the end.
+    static var hearsWhileSaid: Bool {
+        models?.speechModel == .cohereNano
+    }
+
+    /// Starts a dictation the helper hears while it's said, when the speech
+    /// model can: its job, to send the sound to as it comes.
+    func begin(terms: [String]) -> Int? {
+        guard Self.hearsWhileSaid, let models = Self.models else { return nil }
+        jobs += 1
+        do {
+            try send(DictationRequest(op: .begin, job: jobs, speech: models.speech, speechModel: models.speechModel,
+                                      vocabularyModel: models.vocabulary, terms: terms))
+        } catch {
+            return nil
+        }
+        return jobs
+    }
+
+    /// More of dictation `job`'s sound, from sample `at`.
+    func append(_ samples: [Float], at: Int, job: Int) {
+        let audio = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+        try? send(DictationRequest(op: .append, job: job, audio: audio, at: at))
+    }
+
+    /// The last of dictation `job`'s sound, from sample `at`, and the text
+    /// it all says.
+    func finish(job: Int, last samples: [Float], at: Int) async throws -> DictationEvent {
+        let audio = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+        return try await ask(DictationRequest(op: .finish, job: job, audio: audio, at: at), newJob: false)
+    }
+
+    func cancel(job: Int) {
+        try? send(DictationRequest(op: .cancel, job: job))
     }
 
     /// Quits the helper, giving its models' memory back: before a model is
@@ -72,11 +116,14 @@ final class DictationEngine {
 
     // MARK: The helper
 
-    /// Sends `request` as a new job and waits for its answer.
-    private func ask(_ request: DictationRequest) async throws -> DictationEvent {
-        jobs += 1
+    /// Sends `request`, as a new job unless `newJob` is false, and waits for
+    /// its answer.
+    private func ask(_ request: DictationRequest, newJob: Bool = true) async throws -> DictationEvent {
         var request = request
-        request.job = jobs
+        if newJob {
+            jobs += 1
+            request.job = jobs
+        }
         let event = try await withCheckedThrowingContinuation { (done: CheckedContinuation<DictationEvent, any Error>) in
             waiting[request.job] = done
             do {

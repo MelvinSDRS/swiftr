@@ -211,6 +211,19 @@ import Testing
         #expect(DictationText.insert("ComposerField", into: "Voir ()", at: 6) == ("Voir (ComposerField)", 19))
         #expect(DictationText.insert("  ", into: "abc", at: 1) == ("abc", 1))
     }
+
+    @Test func wordsTakeCoheresTimesInOrder() {
+        // Cohere times the words with letters or digits; "—" has none.
+        let words = DictationText.timedWords("Ouvre Swifter, puis — 2 onglets.",
+                                             times: [(0.1, 0.4), (0.5, 0.9), (1.0, 1.2), (1.5, 1.6), (1.6, 2.0)])
+        #expect(words.map(\.word) == ["Ouvre", "Swifter,", "puis", "—", "2", "onglets."])
+        #expect(words.map(\.start) == [0.1, 0.5, 1.0, 1.2, 1.5, 1.6])
+        #expect(words.map(\.end) == [0.4, 0.9, 1.2, 1.2, 1.6, 2.0])
+        // Fewer times than words: the rest end where the last time does.
+        let short = DictationText.timedWords("un deux trois", times: [(0, 0.3)])
+        #expect(short.map(\.start) == [0, 0.3, 0.3])
+        #expect(DictationText.timedWords("", times: []).isEmpty)
+    }
 }
 
 /// The names dictation writes as they're spelled.

@@ -254,4 +254,27 @@ public enum DictationText {
         }
         return (before + piece + after, at + (piece as NSString).length)
     }
+
+    // MARK: Word times
+
+    /// The words of `text` as spaces split it, punctuation kept on them,
+    /// each with the time it was said, for the names pass. `times` are those
+    /// of the words with letters or digits, in order, as Cohere gives them;
+    /// a word of punctuation alone, or one past the last time, starts and
+    /// ends where the word before it ends.
+    public static func timedWords(_ text: String, times: [(start: Double, end: Double)]) -> [(word: String, start: Double, end: Double)] {
+        var out: [(word: String, start: Double, end: Double)] = []
+        var next = times.startIndex
+        var end = times.first?.start ?? 0
+        for piece in text.split(whereSeparator: \.isWhitespace) {
+            if piece.contains(where: { $0.isLetter || $0.isNumber }), next < times.endIndex {
+                out.append((String(piece), times[next].start, times[next].end))
+                end = times[next].end
+                next += 1
+            } else {
+                out.append((String(piece), end, end))
+            }
+        }
+        return out
+    }
 }

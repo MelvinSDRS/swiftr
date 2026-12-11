@@ -8,14 +8,26 @@ import SwiftUI
 struct DictationSettings: View {
     @AppStorage(Dictation.tidyDefaults) private var tidies = true
     @AppStorage(Dictation.wordsDefaults) private var words = ""
+    @AppStorage(Dictation.speechDefaults) private var selectedSpeech = ""
 
     var body: some View {
         let library = DictationLibrary.shared
         let tidyReady = library.isInstalled(DictationCatalog.tidy)
+        let activeSpeech = library.activeSpeech(preferred: selectedSpeech)
+        let usesCohere = activeSpeech.map { $0.id != DictationCatalog.speech.id } ?? false
         Form {
             Section {
                 DictationFlow()
-                DictationModelRow(model: DictationCatalog.speech)
+                ForEach(DictationCatalog.speechModels) { model in
+                    DictationModelRow(model: model)
+                }
+                if let activeSpeech, library.installedSpeechModels.count > 1 {
+                    Picker("Speech model", selection: Binding(get: { activeSpeech.id }, set: { selectedSpeech = $0 })) {
+                        ForEach(library.installedSpeechModels) { model in
+                            Text(model.name).tag(model.id)
+                        }
+                    }
+                }
             } header: {
                 Text("Speech to text")
             } footer: {
@@ -23,18 +35,22 @@ struct DictationSettings: View {
             }
             Section {
                 HStack(spacing: 12) {
-                    TidyPicture(on: tidies && tidyReady)
+                    TidyPicture(on: usesCohere || (tidies && tidyReady))
                         .frame(maxWidth: .infinity)
-                    Toggle("Tidy up the text", isOn: $tidies)
+                    Toggle("Tidy up the text with Qwen3", isOn: Binding(get: { !usesCohere && tidies }, set: { tidies = $0 }))
                         .labelsHidden()
                         .toggleStyle(.switch)
-                        .disabled(!tidyReady)
-                        .help(tidyReady ? "Tidy up the text" : "Download Qwen3 below first")
+                        .disabled(usesCohere || !tidyReady)
+                        .help(usesCohere ? "Cohere cleans up the text on its own" : tidyReady ? "Tidy up the text" : "Download Qwen3 below first")
                 }
                 .padding(.vertical, 8)
                 DictationModelRow(model: DictationCatalog.tidy)
             } header: {
                 Text("Tidy-up")
+            } footer: {
+                if usesCohere {
+                    SettingsNote("Cohere removes stumbles and filler words in one pass.")
+                }
             }
             Section {
                 VocabularyPicture()
@@ -44,6 +60,9 @@ struct DictationSettings: View {
                 Text("Vocabulary")
             } footer: {
                 SettingsNote("The names the conversation uses count too.")
+                if let activeSpeech, !DictationCatalog.checksNames(activeSpeech) {
+                    SettingsNote("Parakeet CTC checks names against the audio with Parakeet Ultra or Cohere Transcribe 2 Nano.")
+                }
             }
             if DictationCatalog.models.contains(where: { library.isInstalled($0) }) {
                 Section {
@@ -64,6 +83,7 @@ struct DictationSettings: View {
 /// takes, and its buttons.
 struct DictationModelRow: View {
     let model: DictationModel
+    var showsNeeded = false
     @State private var confirmingDelete = false
 
     var body: some View {
@@ -76,7 +96,7 @@ struct DictationModelRow: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(model.name)
                             .fontWeight(.medium)
-                        if model.role == .speech, state != .installed {
+                        if showsNeeded, library.activeSpeech == nil, state != .installed {
                             Text("Needed")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.tint)

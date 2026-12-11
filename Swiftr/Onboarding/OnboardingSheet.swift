@@ -614,7 +614,7 @@ private struct DictationPage: View {
     }
 
     private func modelRow(_ model: DictationModel) -> some View {
-        DictationModelRow(model: model)
+        DictationModelRow(model: model, showsNeeded: model.role == .speech)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
     }

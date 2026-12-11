@@ -31,9 +31,22 @@ nonisolated struct DictationModel: Identifiable, Sendable {
     }
 }
 
-/// The models dictation offers: one to hear, two to do better.
+/// The models dictation offers for speech and its optional passes.
 nonisolated enum DictationCatalog {
-    static let models: [DictationModel] = [speech, vocabulary, tidy]
+    #if arch(arm64)
+    static let speechModels: [DictationModel] = [speech, cohereNano, cohere]
+    #else
+    // Nano runs on Apple silicon's GPU alone.
+    static let speechModels: [DictationModel] = [speech, cohere]
+    #endif
+    static let models: [DictationModel] = speechModels + [vocabulary, tidy]
+
+    /// Whether Parakeet CTC checks the names against the sound after
+    /// `speech`: it needs each word's time, which the full Cohere model
+    /// doesn't give.
+    static func checksNames(_ speech: DictationModel) -> Bool {
+        speech.id != cohere.id
+    }
 
     static func model(_ id: String) -> DictationModel? {
         models.first { $0.id == id }
@@ -43,11 +56,28 @@ nonisolated enum DictationCatalog {
     /// moondream, for the Neural Engine: 25 European languages, and it
     /// finds which one it hears.
     static let speech = DictationModel(
-        id: "parakeet-ultra", role: .speech, name: "Parakeet Ultra", maker: "NVIDIA and moondream, Core ML by FluidInference",
+        id: DictationSpeechModel.parakeetUltra.rawValue, role: .speech, name: "Parakeet Ultra", maker: "NVIDIA and moondream, Core ML by FluidInference",
         about: "Hears 25 languages, on the Neural Engine",
         hub: HubRepo(repo: "FluidInference/parakeet-ultra-coreml", revision: "95eaa59a39d4394f047a4dc5cce480388a60d1b6",
                      skip: ["*.md", ".gitattributes"]),
         folderName: "parakeet-ultra", size: 632_314_500, license: "CC BY 4.0")
+
+    /// Cohere's own weights, run on the GPU by cohere-metal's kernels: the
+    /// helper turns them into the engine's files once (`CohereConvert`).
+    static let cohereNano = DictationModel(
+        id: DictationSpeechModel.cohereNano.rawValue, role: .speech, name: "Cohere Transcribe 2 Nano", maker: "Cohere, Metal by cohere-metal (MIT)",
+        about: "Compact model with automatic detection across 14 languages, on the GPU",
+        hub: HubRepo(repo: "CohereLabs/cohere-transcribe-2.0-nano", revision: "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8",
+                     skip: ["*.md", ".gitattributes", "assets/*", "tests/*", "fp8_scales.safetensors"]),
+        folderName: "cohere-transcribe-2-nano", size: 915_617_602, license: "Apache 2.0")
+
+    static let cohere = DictationModel(
+        id: DictationSpeechModel.cohere.rawValue, role: .speech, name: "Cohere Transcribe 2", maker: "Cohere, Core ML by FluidInference",
+        about: "Full-size model with automatic detection across 14 languages",
+        hub: HubRepo(repo: "FluidInference/cohere-transcribe-2.0-coreml", revision: "7768a33bc2499392d2b87716cee8c86d0405089b",
+                     skip: ["*.md", ".gitattributes", "config.json", "*.mlpackage/*",
+                            "*/cohere_encoder_v2.mlmodelc/*", "*/cohere_alignment_head.mlmodelc/*", "*/alignment_tokenizer.json"]),
+        folderName: "cohere-transcribe-2", size: 4_255_175_806, license: "Apache 2.0")
 
     /// Parakeet CTC 110M scores the words of the vocabulary against the
     /// sound: a name heard wrong comes back as written.

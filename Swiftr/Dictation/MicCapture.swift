@@ -38,6 +38,11 @@ final class MicCapture {
         return store.take()
     }
 
+    /// What was heard so far from sample `offset` on, while listening.
+    func heard(from offset: Int) -> [Float] {
+        store.copy(from: offset)
+    }
+
     private func stopEngine() {
         guard let engine else { return }
         engine.inputNode.removeTap(onBus: 0)
@@ -152,6 +157,12 @@ private nonisolated final class SampleStore: @unchecked Sendable {
         lock.withLock {
             defer { samples = [] }
             return samples
+        }
+    }
+
+    func copy(from offset: Int) -> [Float] {
+        lock.withLock {
+            offset < samples.count ? Array(samples[max(0, offset)...]) : []
         }
     }
 }

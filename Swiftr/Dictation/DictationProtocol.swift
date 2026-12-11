@@ -1,5 +1,11 @@
 import Foundation
 
+nonisolated enum DictationSpeechModel: String, Codable, Sendable {
+    case parakeetUltra = "parakeet-ultra"
+    case cohereNano = "cohere-transcribe-2-nano"
+    case cohere = "cohere-transcribe-2"
+}
+
 /// What Swiftr asks of its dictation helper (`DictationHelper`), a line of
 /// JSON on the helper's standard input.
 nonisolated struct DictationRequest: Codable, Sendable {
@@ -9,6 +15,15 @@ nonisolated struct DictationRequest: Codable, Sendable {
         case prepare
         /// Turn `audio` into text.
         case transcribe
+        /// A dictation heard while it's said (Nano): the models load, and
+        /// the sound comes after, as it's heard. Answered at `finish`.
+        case begin
+        /// More of the dictation `job`'s sound: `audio`, from sample `at`.
+        case append
+        /// The key is up: the last of the sound, and the text it all says.
+        case finish
+        /// The dictation was dropped.
+        case cancel
     }
 
     var op: Op
@@ -16,12 +31,16 @@ nonisolated struct DictationRequest: Codable, Sendable {
     /// The folders of the models to use: speech's, and those of the passes
     /// asked for.
     var speech: String?
+    var speechModel: DictationSpeechModel?
     var vocabularyModel: String?
     var tidyModel: String?
     /// The sound, as mono 32-bit float samples at 16 kHz.
     var audio: Data?
     /// Names to write as they're spelled (`DictationVocabulary`).
     var terms: [String]?
+    /// Where `audio` starts in the dictation's sound, in samples: for
+    /// `append` and `finish`.
+    var at: Int?
 }
 
 /// What the helper answers, a line of JSON on its standard output.

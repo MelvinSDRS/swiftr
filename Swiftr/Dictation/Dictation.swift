@@ -54,6 +54,12 @@ final class Dictation {
     @ObservationIgnored private weak var targetView: NSView?
     @ObservationIgnored private var targetAddress: String?
     @ObservationIgnored private var job = 0
+    /// The helper's job for a dictation it hears while it's said (Nano),
+    /// how much of the sound went to it, and what sends the rest.
+    @ObservationIgnored private var live: Int?
+    @ObservationIgnored private var liveTerms: [String] = []
+    @ObservationIgnored private var sent = 0
+    @ObservationIgnored private var streaming: Task<Void, Never>?
     @ObservationIgnored private var problemTask: Task<Void, Never>?
     /// Why the key's dictation didn't start, said once the key is let go:
     /// a key pressed for a shortcut shouldn't show it.
@@ -72,6 +78,7 @@ final class Dictation {
     static let keyDefaults = "dictationKey"
     static let tidyDefaults = "dictationTidy"
     static let wordsDefaults = "dictationWords"
+    static let speechDefaults = "dictationSpeechModel"
 
     /// The key held to dictate; nil when Settings says none, the field's
     /// button then the only way.
@@ -97,7 +104,7 @@ final class Dictation {
     }
 
     var isReady: Bool {
-        DictationLibrary.shared.isInstalled(DictationCatalog.speech)
+        DictationLibrary.shared.activeSpeech != nil
     }
 
     // MARK: Listening
@@ -170,9 +177,45 @@ final class Dictation {
         // A Messages field shows it above itself.
         self.address = targetView == nil || targetView is ComposerTextView ? targetAddress : nil
         phase = .listening
-        // The models load while the person speaks.
-        DictationEngine.shared.warmUp()
+        startHearing()
         return true
+    }
+
+    /// Nano hears the sound as it comes, a quarter of a second at a time;
+    /// the other models load while the person speaks, to hear it all once
+    /// they stop.
+    private func startHearing() {
+        sent = 0
+        live = nil
+        if DictationEngine.hearsWhileSaid {
+            liveTerms = terms()
+            live = DictationEngine.shared.begin(terms: liveTerms)
+        }
+        guard live != nil else {
+            DictationEngine.shared.warmUp()
+            return
+        }
+        streaming = Task { [weak self] in
+            while (try? await Task.sleep(for: .milliseconds(250))) != nil {
+                self?.sendHeard()
+            }
+        }
+    }
+
+    private func sendHeard() {
+        guard let live, phase == .listening else { return }
+        let more = mic.heard(from: sent)
+        guard !more.isEmpty else { return }
+        DictationEngine.shared.append(more, at: sent, job: live)
+        sent += more.count
+    }
+
+    /// Stops sending the sound; the helper drops what it heard.
+    private func stopHearing() {
+        streaming?.cancel()
+        streaming = nil
+        if let live { DictationEngine.shared.cancel(job: live) }
+        live = nil
     }
 
     /// Where the text will go: the pane's field for its button, else what
@@ -208,6 +251,7 @@ final class Dictation {
         level = 0
         // Less than a third of a second: nothing was said.
         guard Double(samples.count) >= MicCapture.rate / 3 else {
+            stopHearing()
             reset()
             return
         }
@@ -231,6 +275,7 @@ final class Dictation {
     func cancel() {
         guard phase != .idle else { return }
         if phase == .listening { _ = mic.stop() }
+        stopHearing()
         job += 1
         reset()
     }
@@ -246,15 +291,27 @@ final class Dictation {
 
     private func write(_ samples: [Float]) {
         let job = job
-        var names = conversationNames()
-        #if DEBUG
-        names = debugTerms + names
-        #endif
-        let terms = DictationVocabulary.terms(mine: Self.myWords, conversation: names, isWord: Self.isDictionaryWord)
+        // Those Nano heard with, to hear it whole again if it must.
+        let terms = live == nil ? self.terms() : liveTerms
+        let (live, sent) = (live, min(sent, samples.count))
+        streaming?.cancel()
+        streaming = nil
+        self.live = nil
         let started = Date()
         Task {
             do {
-                let event = try await DictationEngine.shared.transcribe(samples, terms: terms)
+                var event: DictationEvent
+                if let live {
+                    do {
+                        event = try await DictationEngine.shared.finish(job: live, last: Array(samples[sent...]), at: sent)
+                    } catch {
+                        // Heard whole once more: the helper may have quit
+                        // on the way.
+                        event = try await DictationEngine.shared.transcribe(samples, terms: terms)
+                    }
+                } else {
+                    event = try await DictationEngine.shared.transcribe(samples, terms: terms)
+                }
                 guard job == self.job else { return }
                 let text = event.text ?? ""
                 #if DEBUG
@@ -273,6 +330,16 @@ final class Dictation {
             }
             if job == self.job { reset() }
         }
+    }
+
+    /// The names to write as they're spelled: the person's words, and those
+    /// of the conversation the text goes to.
+    private func terms() -> [String] {
+        var names = conversationNames()
+        #if DEBUG
+        names = debugTerms + names
+        #endif
+        return DictationVocabulary.terms(mine: Self.myWords, conversation: names, isWord: Self.isDictionaryWord)
     }
 
     /// The names the conversation the text goes to uses, latest last.
@@ -447,8 +514,35 @@ final class Dictation {
         targetView = nil
         targetAddress = address ?? model?.focusedAddress
         self.address = targetAddress
-        phase = .writing
-        write(samples)
+        sent = 0
+        live = nil
+        if DictationEngine.hearsWhileSaid {
+            liveTerms = terms()
+            live = DictationEngine.shared.begin(terms: liveTerms)
+        }
+        guard let live else {
+            phase = .writing
+            write(samples)
+            return
+        }
+        // Nano hears it as the microphone would give it: a quarter of a
+        // second at a time, as fast as it was said.
+        phase = .listening
+        let job = job
+        streaming = Task { [weak self] in
+            let step = Int(MicCapture.rate) / 4
+            var at = 0
+            while at < samples.count {
+                guard (try? await Task.sleep(for: .milliseconds(250))) != nil, let self, job == self.job else { return }
+                let end = min(samples.count, at + step)
+                DictationEngine.shared.append(Array(samples[at ..< end]), at: at, job: live)
+                at = end
+                sent = at
+            }
+            guard let self, job == self.job else { return }
+            phase = .writing
+            write(samples)
+        }
     }
     #endif
 }

@@ -19,6 +19,10 @@ packages:
   # Mods and layouts: herdr-app's and Swiftr's own, drawn natively.
   ModKit:
     path: ModKit
+  # Cohere Transcribe 2 Nano on the GPU, for dictation: cohere-metal's
+  # engine (MIT), kept as it came.
+  CohereMetal:
+    path: CohereMetal
   SwiftTerm:
     url: https://github.com/migueldeicaza/SwiftTerm
     exactVersion: "1.99.3"
@@ -33,7 +37,7 @@ packages:
   # its voices, speaker separation or number engine.
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio
-    exactVersion: "0.18.3"
+    exactVersion: "0.18.6"
     traits: []
   # Updates of Swiftr itself (Swiftr › Check for Updates…).
   Sparkle:
@@ -56,6 +60,7 @@ targets:
       - package: MLX
         product: MLX
       - package: FluidAudio
+      - package: CohereMetal
       - package: Sparkle
     entitlements:
       path: Swiftr/Swiftr.entitlements

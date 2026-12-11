@@ -36,6 +36,19 @@ final class DictationLibrary {
         state(model) == .installed
     }
 
+    var installedSpeechModels: [DictationModel] {
+        DictationCatalog.speechModels.filter { isInstalled($0) }
+    }
+
+    var activeSpeech: DictationModel? {
+        activeSpeech(preferred: UserDefaults.standard.string(forKey: Dictation.speechDefaults))
+    }
+
+    func activeSpeech(preferred selected: String?) -> DictationModel? {
+        let installed = installedSpeechModels
+        return installed.first { $0.id == selected } ?? installed.first
+    }
+
     /// ~/Library/Application Support/Swiftr/dictation
     static var folder: URL {
         HubDownload.root.appending(path: "dictation")

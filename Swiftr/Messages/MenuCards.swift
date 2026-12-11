@@ -786,7 +786,7 @@ struct ModelPickerCard: View {
 
 // MARK: - /resume
 
-/// Claude Code's list of conversations to resume (`/resume`) as a search
+/// The agent's list of conversations to resume (`/resume`) as a search
 /// over a list: the search has the keyboard from the command on, ↑ ↓ move,
 /// ↩ resumes, Esc clears the search, then closes. What is asked shows at
 /// once; Claude's list follows.
@@ -858,15 +858,16 @@ struct ResumeCard: View {
     /// What the card shows the controls and rows of: Claude's list, or
     /// while it opens, the shape it will likely take.
     private var shown: ResumeMenu? {
-        menu ?? Self.shapes[feed.address] ?? Self.lastShape ?? Self.sample
+        if feed.isCodex { return menu }
+        return menu ?? Self.shapes[feed.address] ?? Self.lastShape ?? Self.sample
     }
 
     private func subtitle(_ menu: ResumeMenu?) -> String? {
         guard let menu else { return nil }
-        var parts: [String] = [feed.menus.allProjectsShown(menu) ? "All projects" : menu.project ?? "This project"]
+        var parts: [String] = feed.isCodex ? [] : [feed.menus.allProjectsShown(menu) ? "All projects" : menu.project ?? "This project"]
         if feed.menus.branchOnlyShown(menu) == true { parts.append("current branch") }
         if let total = menu.total { parts.append(total == 1 ? "1 conversation" : "\(total) conversations") }
-        return parts.joined(separator: " · ")
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     var body: some View {
@@ -922,7 +923,7 @@ struct ResumeCard: View {
     /// The list as it opens, kept as the next one's shape: with rows, no
     /// search, at its top.
     private func keep(_ m: ResumeMenu?) {
-        guard !kept, let m, !m.entries.isEmpty, m.search.isEmpty, !m.searching, !m.moreAbove else { return }
+        guard !feed.isCodex, !kept, let m, !m.entries.isEmpty, m.search.isEmpty, !m.searching, !m.moreAbove else { return }
         kept = true
         Self.shapes[feed.address] = m
         Self.lastShape = m
@@ -1108,13 +1109,13 @@ struct ResumeCard: View {
                 KeyedLabel(title: "Cancel", key: "esc", size: size)
             }
             .buttonStyle(.bordered)
-            .help("Esc on Claude's screen")
+            .help("Esc on \(feed.agentName)'s screen")
             Button { Task { await feed.menus.choose("enter") } } label: {
                 KeyedLabel(title: "Resume", key: "↩", size: size, onAccent: true)
             }
             .buttonStyle(.borderedProminent)
             .disabled(menu?.entries.isEmpty != false)
-            .help(menu?.searching == true ? "Enter on Claude's screen: its first match" : "Enter on Claude's screen: the conversation under its cursor")
+            .help(menu?.searching == true ? "Enter on \(feed.agentName)'s screen: its first match" : "Enter on \(feed.agentName)'s screen: the conversation under its cursor")
         }
         .font(.system(size: size * 0.88))
     }

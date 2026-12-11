@@ -291,6 +291,38 @@ public struct ResumeMenu: Sendable, Equatable {
         return when.hasSuffix(" ago") || when == "just now" || when == "now" || when.hasPrefix("yesterday")
             || when.firstMatch(of: /^[A-Z][a-z]{2} \d{1,2}/) != nil || when.firstMatch(of: /^\d{4}-\d{2}-\d{2}/) != nil
     }
+
+    /// Codex shows the last update and title in columns, followed by the
+    /// selected row's position in the full list.
+    static func parseCodex(_ lines: [String]) -> ResumeMenu? {
+        guard let top = lines.lastIndex(of: "Resume a previous session"),
+              let hintAt = lines.indices.last(where: { i in
+                  i > top && lines[i].hasPrefix("enter resume") && lines[i].contains("esc ")
+              }),
+              let searchAt = lines[(top + 1) ..< hintAt].firstIndex(where: { $0 == "Type to search" || $0.hasPrefix("Search:") })
+        else { return nil }
+
+        let search = lines[searchAt] == "Type to search" ? "" : lines[searchAt].dropFirst("Search:".count).trimmingCharacters(in: .whitespaces)
+        var menu = ResumeMenu(search: search, entries: [], moreAbove: false, moreBelow: false,
+                              allProjects: false, canSwitchProjects: false, searching: false, hint: lines[hintAt])
+        for line in lines[(searchAt + 1) ..< hintAt] {
+            if line.hasPrefix("─"), let count = line.firstMatch(of: /(\d+) \/ (\d+) · \d+%/) {
+                menu.position = Int(count.1)
+                menu.total = Int(count.2)
+                break
+            }
+            if line.hasPrefix("No ") { menu.empty = line }
+            let focused = line.hasPrefix("› ")
+            let columns = focused ? line.dropFirst(2).drop(while: \.isWhitespace) : Substring(line)
+            guard let row = columns.wholeMatch(of: /(.+?) {2,}(.+)/) else { continue }
+            menu.entries.append(Entry(index: menu.entries.count, title: String(row.2), details: String(row.1), folder: nil, focused: focused))
+        }
+        if let position = menu.position, let total = menu.total, let focused = menu.entries.firstIndex(where: \.focused) {
+            menu.moreAbove = position - 1 > focused
+            menu.moreBelow = position + menu.entries.count - 1 - focused < total
+        }
+        return menu
+    }
 }
 
 extension ScreenPrompt {
@@ -306,6 +338,15 @@ extension ScreenPrompt {
     static func resumeMenu(_ lines: [String]) -> ScreenPrompt? {
         guard let menu = ResumeMenu.parse(lines) else { return nil }
         var p = ScreenPrompt(question: ["Resume session"], options: [], footer: menu.hint, numbered: false)
+        p.resumeMenu = menu
+        return p
+    }
+
+    /// Codex's full-screen conversation picker, as the same resume card.
+    public static func codexResumeMenu(screen: String) -> ScreenPrompt? {
+        let lines = screen.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let menu = ResumeMenu.parseCodex(lines) else { return nil }
+        var p = ScreenPrompt(question: ["Resume a previous session"], options: [], footer: menu.hint, numbered: false)
         p.resumeMenu = menu
         return p
     }

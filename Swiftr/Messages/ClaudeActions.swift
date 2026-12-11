@@ -1623,7 +1623,7 @@ extension TranscriptFeed {
     }
 
     /// Reads the screen until `wanted` says yes, for `seconds` at most.
-    private func screenWait(_ seconds: Double, until wanted: (String) -> Bool) async throws -> Bool {
+    func screenWait(_ seconds: Double, until wanted: (String) -> Bool) async throws -> Bool {
         let end = Date().addingTimeInterval(seconds)
         while true {
             if wanted(try await readScreen()) { return true }

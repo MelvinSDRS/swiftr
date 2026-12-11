@@ -422,7 +422,7 @@ final class TranscriptFeed {
         switch agent {
         case .opencode: ScreenPrompt.parseOpenCode(screen: screen)
         case .gemini: ScreenPrompt.parseGemini(screen: screen)
-        case .codex: ScreenPrompt.parse(screen: screen).map(wholeCodexList)
+        case .codex: ScreenPrompt.codexResumeMenu(screen: screen) ?? ScreenPrompt.parse(screen: screen).map(wholeCodexList)
         case .claude: ScreenPrompt.parse(screen: screen)
         }
     }
@@ -500,6 +500,11 @@ final class TranscriptFeed {
         var lookup: ClaudeSession?
         if m.isCodex {
             lookup = await Self.findCodexSession(pid: fg.pid, argv: fg.argv, cwd: fg.cwd, machine: m.machine, connection: model.connection)
+            if let resumed = resumedCodexSession(pid: fg.pid, latestID: lookup?.id) {
+                lookup = resumed
+            } else {
+                codexResume = nil
+            }
         } else if m.isOpenCode, let machine = m.machine {
             let found = await Self.findRemoteOpenCodeSession(pid: fg.pid, argv: fg.argv, cwd: fg.cwd, machine: machine, connection: model.connection)
             if unavailable != found.problem { unavailable = found.problem }
@@ -577,23 +582,23 @@ final class TranscriptFeed {
     }
 
     /// The session file a Codex writes, on this Mac or on `machine`.
-    nonisolated static func findCodexSession(pid: Int, argv: [String], cwd: String, machine: String?, connection: CoreConnection?) async -> ClaudeSession? {
+    nonisolated static func findCodexSession(pid: Int, argv: [String], cwd: String, machine: String?, connection: CoreConnection?, thread: UUID? = nil) async -> ClaudeSession? {
         // Start an Agent uses --no-daemon. A fresh Codex owns no rollout
         // until its first message, even if another Codex in that folder does.
         let allowDirectoryFallback = !argv.contains("--no-daemon")
         if let machine {
-            let line = CodexFiles.remoteLookup(pid: pid, cwd: cwd, allowDirectoryFallback: allowDirectoryFallback)
+            let line = CodexFiles.remoteLookup(pid: pid, cwd: cwd, allowDirectoryFallback: allowDirectoryFallback, thread: thread)
             guard let c = connection,
                   let r = try? await c.call("machine.exec", ["on": .string(machine), "line": .string(line), "timeout": 10]),
                   let out = r["stdout"]?.string.flatMap({ Data(base64Encoded: $0) }),
                   case let path = String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines),
                   CodexFiles.isRollout(path)
             else { return nil }
-            return ClaudeSession(id: CodexFiles.threadID(path), pid: pid, machine: machine, path: path, format: .codex)
+            return ClaudeSession(id: thread?.uuidString.lowercased() ?? CodexFiles.threadID(path), pid: pid, machine: machine, path: path, format: .codex)
         }
         return await Task.detached(priority: .userInitiated) { () -> ClaudeSession? in
-            guard let path = CodexFiles.session(pid: pid, cwd: cwd, allowDirectoryFallback: allowDirectoryFallback) else { return nil }
-            return ClaudeSession(id: CodexFiles.threadID(path), pid: pid, machine: nil, path: path, format: .codex)
+            guard let path = CodexFiles.session(pid: pid, cwd: cwd, allowDirectoryFallback: allowDirectoryFallback, thread: thread) else { return nil }
+            return ClaudeSession(id: thread?.uuidString.lowercased() ?? CodexFiles.threadID(path), pid: pid, machine: nil, path: path, format: .codex)
         }.value
     }
 
@@ -680,6 +685,60 @@ final class TranscriptFeed {
     /// The session a `/new` or `/clear` sent from here put away: Codex and
     /// OpenCode write the new chat only with its first message.
     @ObservationIgnored private var putAway: String?
+    /// A resume can leave several rollouts open in the same Codex process.
+    /// Keep its confirmed selection while the newest open file stays the same.
+    @ObservationIgnored private var codexResume: (selected: ClaudeSession, latestID: String?)?
+
+    func resumedCodexSession(pid: Int, latestID: String?) -> ClaudeSession? {
+        guard let codexResume, codexResume.selected.pid == pid, codexResume.latestID == latestID else { return nil }
+        return codexResume.selected
+    }
+
+    func recheckCodexResumeAfterTerminal() async {
+        guard codexResume != nil, isCodex, paneShowsMessages, status?.state != "working" else { return }
+        try? await identifyResumedCodex(allowEmpty: true)
+    }
+
+    /// Codex's Session tab names the active thread even when both rollouts
+    /// are still open after `/resume`.
+    func identifyResumedCodex(allowEmpty: Bool = false) async throws {
+        let unidentified = fail("Swiftr couldn't identify the conversation Codex resumed.")
+        guard let m = record, let fg = m.foreground else { throw unidentified }
+        try await acting {
+            guard try await screenWait(3, until: { ClaudeFooter.parseCodex(screen: $0)?.input == "" }) else { throw unidentified }
+            let (c, working) = try await listening()
+            guard !working, record?.foreground?.pid == fg.pid else { throw unidentified }
+            _ = try await c.call("terminal.send", ["terminal": .string(address), "text": "/status"], timeout: .seconds(12))
+            guard try await screenWait(3, until: CodexScreen.isSessionStatus) else { throw unidentified }
+            var thread = CodexScreen.statusThreadID(try await readScreen())
+            for _ in 0 ..< 2 where thread == nil {
+                guard CodexScreen.isSessionStatus(try await readScreen()) else { throw unidentified }
+                try await press(["right"])
+                _ = try await screenWait(0.7) { screen in
+                    thread = CodexScreen.statusThreadID(screen)
+                    return thread != nil
+                }
+            }
+            if CodexScreen.isSessionStatus(try await readScreen()) { try await press(["esc"]) }
+            guard let thread else { throw unidentified }
+            let selected = await Self.findCodexSession(pid: fg.pid, argv: fg.argv, cwd: fg.cwd, machine: m.machine, connection: c, thread: thread)
+            let latest = await Self.findCodexSession(pid: fg.pid, argv: fg.argv, cwd: fg.cwd, machine: m.machine, connection: c)
+            guard record?.foreground?.pid == fg.pid else { throw unidentified }
+            if let selected {
+                codexResume = (selected, latest?.id)
+                putAway = nil
+            } else if allowEmpty {
+                // A `/new` in Terminal can have an active ID before its first rollout.
+                codexResume = nil
+                putAway = latest?.id
+                forget()
+                phase = .empty
+            } else {
+                throw unidentified
+            }
+            recheckSession()
+        }
+    }
 
     func closeCommandOutput() {
         commandOutput = nil
@@ -1107,7 +1166,9 @@ final class TranscriptFeed {
                 return
             }
         }
-        if m.isOpenCode, let shown = ScreenPrompt.openCodeDialog(screen: screen) {
+        if m.isCodex, let shown = ScreenPrompt.codexResumeMenu(screen: screen) {
+            if dialog != shown { dialog = shown }
+        } else if m.isOpenCode, let shown = ScreenPrompt.openCodeDialog(screen: screen) {
             // A picker (`/models`…) or a panel drawn over the conversation.
             if dialog != shown { dialog = shown }
         } else if var f = parseFooter(screen) {
@@ -1212,6 +1273,9 @@ final class TranscriptFeed {
     /// `pictures`: paths Codex and OpenCode take as images, pasted first
     /// (Claude's go first in the same paste as `text`; Gemini's too, each as `@path`).
     func send(_ text: String, pictures: [String] = []) async throws {
+        if isCodex, menus.kind == .resume || menus.closing {
+            throw fail("Finish or close Codex's conversation picker before sending a message.")
+        }
         // Asleep: it wakes first, and the message goes once its input box is drawn.
         if isAsleep {
             await model.sleepers.awake(address)
@@ -1229,7 +1293,11 @@ final class TranscriptFeed {
         let claudePictures = agent == .claude ? pictures : []
         let text = claudePictures.isEmpty ? text : (claudePictures + (text.isEmpty ? [] : [text])).joined(separator: "\n")
         let pictures = claudePictures.isEmpty ? pictures : []
+        let menu = pictures.isEmpty && claudePictures.isEmpty ? ClaudeMenuKind(command: text) : nil
         let (c, working) = try await listening()
+        if isCodex, menu == .resume, working {
+            throw fail("Codex can resume a conversation once its current turn ends.")
+        }
         if startsTurn { model.store.expectWork(address) }
         typingMessages += 1
         if startsTurn { startingTurn += 1 }
@@ -1268,14 +1336,14 @@ final class TranscriptFeed {
             // From now: the core answers once the agent starts a turn, up to
             // 5 s later for a command that starts none (`/resume`).
             if agent == .claude, claudePictures.isEmpty, text.hasPrefix("/") {
-                menus.expect(text)
                 followCommand()
             }
-            if agent == .claude, claudePictures.isEmpty, let kind = ClaudeMenuKind(command: text) {
+            if let menu, agent == .claude || (isCodex && menu == .resume) {
                 // `/effort`, `/model`, `/resume` start no turn: once the menu
                 // shows, the message went, and the field is free at once.
+                menus.expect(menu)
                 let sent = Task { try await c.call("terminal.send", ["terminal": .string(address), "text": .string(text)], timeout: .seconds(90)) }
-                if await menus.opens(kind) {
+                if await menus.opens(menu) {
                     if session == nil { sessionCheckedAt = nil }
                     poke()
                     return

@@ -12,28 +12,39 @@ nonisolated enum CodexFiles {
 
     /// The session file the Codex process holds open. Only try the folder
     /// when a shared Codex server may be writing the file for this process.
-    static func session(pid: Int, cwd: String, allowDirectoryFallback: Bool) -> String? {
-        let open = openRollouts(pid: pid).filter { !isSubagent(URL(filePath: $0)) }
+    static func session(pid: Int, cwd: String, allowDirectoryFallback: Bool, thread: UUID? = nil) -> String? {
+        let id = thread?.uuidString.lowercased()
+        let open = openRollouts(pid: pid).filter { path in
+            let name = (path as NSString).lastPathComponent
+            return (id.map { name.hasSuffix("-\($0).jsonl") || name.contains("-\($0)_") } ?? true)
+                && !isSubagent(URL(filePath: path))
+        }
         // Started last: a new chat (/new) after the first.
         if let newest = open.max(by: { ($0 as NSString).lastPathComponent < ($1 as NSString).lastPathComponent }) { return newest }
         guard allowDirectoryFallback else { return nil }
+        if let id { return rollout(part: id, near: home.path) }
         return newestRollout(cwd: cwd, since: startTime(pid: pid))
     }
 
     /// A shell line that prints the session file of the Codex running as
     /// `pid` on another machine: the newest it holds open (`/proc`, else
     /// `lsof`), with the same fallback as the local lookup.
-    static func remoteLookup(pid: Int, cwd: String, allowDirectoryFallback: Bool) -> String {
+    static func remoteLookup(pid: Int, cwd: String, allowDirectoryFallback: Bool, thread: UUID? = nil) -> String {
         // The folder as the file's first line writes it, in single quotes.
         let json = cwd.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
         let key = "'" + "\"cwd\":\"\(json)\"".replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let id = thread?.uuidString.lowercased()
+        let threadFilter = id.map { #"case "${f##*/}" in *-\#($0).jsonl|*-\#($0)_*.jsonl) ;; *) continue;; esac; "# } ?? ""
         let own = #"""
         P=\#(pid)
-        own() { while IFS= read -r f; do case "$f" in */sessions/*/rollout-*.jsonl) head -c 4096 "$f" 2>/dev/null | grep -q '"source":{"subagent"' || printf '%s\n' "$f";; esac; done; }
+        own() { while IFS= read -r f; do \#(threadFilter)case "$f" in */sessions/*/rollout-*.jsonl) head -c 4096 "$f" 2>/dev/null | grep -q '"source":{"subagent"' || printf '%s\n' "$f";; esac; done; }
         O=$(if [ -d /proc/$P/fd ]; then for f in /proc/$P/fd/*; do readlink "$f"; done 2>/dev/null; else lsof -p $P -Fn 2>/dev/null | sed -n 's/^n//p'; fi | own | sort -u | tail -n 1)
         if [ -n "$O" ]; then printf '%s\n' "$O"; exit 0; fi
         """#
         guard allowDirectoryFallback else { return own }
+        if let id {
+            return own + "\n" + #"find "${CODEX_HOME:-$HOME/.codex}/sessions" -name 'rollout-*-\#(id).jsonl' 2>/dev/null | head -n 1"#
+        }
         return own + "\n" + #"""
         K=\#(key); H="${CODEX_HOME:-$HOME/.codex}"
         E=$(ps -o etimes= -p $P 2>/dev/null | tr -d ' ')

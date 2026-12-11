@@ -21,11 +21,13 @@ extension TranscriptFeed {
     /// input comes into the field, and what was answered or typed on its
     /// screen into the question's card.
     func paneShown() async {
+        let typedInTerminal = terminalSession?.lastTyped != nil
         handOffWaiting?.cancel()
         handOffWaiting = nil
         await takeBackDraft()
         if let open = openQuestion { await readAnswers(open.questions, call: open.call.id) }
         await takeBackCardWords()
+        if typedInTerminal { await recheckCodexResumeAfterTerminal() }
     }
 
     /// What the agent's input holds, as `screen` shows it, Claude's dim

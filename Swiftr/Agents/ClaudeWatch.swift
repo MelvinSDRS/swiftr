@@ -153,7 +153,8 @@ final class ClaudeWatch {
                 let result = await Self.lookUp(agent, pid: fg.pid, argv: fg.argv, cwd: fg.cwd, machine: machine, title: title, connection: c)
                 lookingUp.remove(address)
                 if agent == .claude { seedTitle(result.title, of: address) }
-                if let id = result.id ?? agent.resumedSession(fg.argv) {
+                let resumed = agent == .codex ? model.feeds.existing(address)?.resumedCodexSession(pid: fg.pid, latestID: result.id) : nil
+                if let id = resumed?.id ?? result.id ?? agent.resumedSession(fg.argv) {
                     found(AgentSession(agent: agent, id: id, job: result.job), in: address, pid: fg.pid)
                 }
             }

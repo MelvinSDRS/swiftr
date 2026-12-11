@@ -396,6 +396,23 @@ extension ClaudeFooter {
 
 /// What Codex's screen shows that its session file doesn't.
 public enum CodexScreen {
+    /// The interactive `/status` panel, before or after switching to Session.
+    public static func isSessionStatus(_ screen: String) -> Bool {
+        let lines = screen.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        return lines.contains(where: { $0.hasPrefix(">_ Session status") })
+            && lines.last(where: { !$0.isEmpty })?.contains("tabs ·") == true
+    }
+
+    /// The active thread on the Session tab of `/status`.
+    public static func statusThreadID(_ screen: String) -> UUID? {
+        guard isSessionStatus(screen) else { return nil }
+        let lines = screen.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let header = lines.lastIndex(where: { $0.hasPrefix(">_ Session status") }),
+              let line = lines.dropFirst(header + 1).first(where: { $0.hasPrefix("Session:") })
+        else { return nil }
+        return UUID(uuidString: line.dropFirst("Session:".count).trimmingCharacters(in: .whitespaces))
+    }
+
     /// Commands that start a turn, open a menu or a new chat: what they
     /// print, if anything, isn't their answer.
     public static let notPrinting: Set<String> = [

@@ -1704,7 +1704,9 @@ private struct Composer: View {
         // A menu of the agent's own shows over its input (Esc Esc's rewind
         // list, `/model`): with the field empty, its keys go to it, as in
         // its terminal. Esc closes it whatever the field holds.
-        if feed.agent == .claude || feed.isGemini, status?.state != "blocked", feed.dialog != nil || feed.menuOpening {
+        if status?.state != "blocked",
+           feed.menus.kind == .resume || ((feed.agent == .claude || feed.isGemini) && (feed.dialog != nil || feed.menuOpening))
+        {
             let blank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && images.isEmpty
             switch key {
             case .up where blank:

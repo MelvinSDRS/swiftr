@@ -3,7 +3,7 @@ import HerdrKit
 
 // MARK: - Claude Code's own menus, driven from their cards
 
-/// One of Claude Code's own menus that a card drives.
+/// A terminal menu that its Chat card drives.
 enum ClaudeMenuKind: String, Equatable, Sendable {
     case effort, model, resume
 
@@ -62,8 +62,8 @@ enum ClaudeEffort {
     }
 }
 
-/// Drives Claude Code's `/effort`, `/model` and `/resume` menus from their
-/// cards. A card shows at once what the person asks for; the keys that
+/// Drives Claude Code's `/effort`, `/model` and `/resume` menus and Codex's
+/// `/resume` picker from the Chat cards. A card shows what the person asks for; the keys that
 /// take Claude's menu there follow, typed as the person's own (the core
 /// holds the keys its API sends until 3 s after the person's last one),
 /// one at a time, each once the screen showed the last: Claude Code reads
@@ -117,17 +117,16 @@ final class ClaudeMenuDriver {
     /// The menu whose card shows: the one on Claude's screen, else the one
     /// a command is opening.
     var kind: ClaudeMenuKind? {
-        guard let feed, feed.agent == .claude, !closing else { return nil }
-        if let shown = ClaudeMenuKind(feed.dialog) { return shown }
-        return feed.dialog == nil ? soon : nil
+        guard let feed, !closing else { return nil }
+        let shown = ClaudeMenuKind(feed.dialog) ?? (feed.dialog == nil ? soon : nil)
+        return feed.agent == .claude || (feed.isCodex && shown == .resume) ? shown : nil
     }
 
     // MARK: Opening
 
     /// A command went in from the field: the card of the menu it opens
     /// shows now; keys asked there wait for the menu.
-    func expect(_ text: String) {
-        guard let kind = ClaudeMenuKind(command: text) else { return }
+    func expect(_ kind: ClaudeMenuKind) {
         reset()
         soon = kind
         watch = Task { [weak self] in
@@ -398,9 +397,11 @@ final class ClaudeMenuDriver {
     /// cursor goes there, then Enter.
     func resume(_ index: Int) async {
         guard let m = feed?.dialog?.resumeMenu, m.entries.indices.contains(index) else { return }
-        resumeMoves = m.entries.first(where: \.focused).map { index - $0.index } ?? index + 1
+        let focused = m.entries.first(where: \.focused)
+        resumeMoves = focused.map { index - $0.index } ?? index + 1
+        let position = m.position.map { $0 + resumeMoves }
         kick()
-        await choose("enter")
+        await choose("enter", expectedResume: (m.entries[index].title, position))
     }
 
     // MARK: Reads from elsewhere
@@ -410,7 +411,7 @@ final class ClaudeMenuDriver {
     /// begun before a read here is stale; one that misses the menu waits
     /// for the next read, a moment later: a redraw shows none for an instant.
     func holds(_ screen: String, readAt: Date) -> Bool {
-        guard let feed, feed.agent == .claude, !closing, let kind = ClaudeMenuKind(feed.dialog) else {
+        guard let feed, let kind = ClaudeMenuKind(feed.dialog), self.kind == kind else {
             missedAt = nil
             return false
         }
@@ -532,7 +533,11 @@ final class ClaudeMenuDriver {
         if let m = p.resumeMenu {
             if let want = resumeAll, m.canSwitchProjects, want != m.allProjects { return .key("ctrl+a") }
             if let want = resumeBranch, let only = m.branchOnly, want != only { return .key("ctrl+b") }
-            if let words = resumeSearch, words.trimmingCharacters(in: .whitespaces) != m.search { return .search(words) }
+            if let words = resumeSearch, words.trimmingCharacters(in: .whitespaces) != m.search {
+                // Codex's picker clears the current search with Esc.
+                if feed?.isCodex == true, !m.search.isEmpty { return .key("esc") }
+                return .search(words)
+            }
             if resumeMoves != 0 { return .move(resumeMoves > 0 ? 1 : -1) }
             return nil
         }
@@ -596,7 +601,7 @@ final class ClaudeMenuDriver {
                     try await feed.typeAsPerson(d > 0 ? "down" : "up")
                 case .search(let words):
                     let text = words.replacingOccurrences(of: "\n", with: " ")
-                    try await feed.typeAsPerson("ctrl+u")
+                    if !feed.isCodex { try await feed.typeAsPerson("ctrl+u") }
                     if text.trimmingCharacters(in: .whitespaces).isEmpty {
                         feed.terminalSession?.draftEnded()
                     } else {
@@ -679,22 +684,23 @@ final class ClaudeMenuDriver {
 
     /// Enter, `s` or Esc in Claude's menu, once the keys under way went in:
     /// the menu closes, its card (or popover) at once.
-    func choose(_ key: String) async {
-        guard feed != nil, !closing else { return }
+    func choose(_ key: String, expectedResume: (title: String, position: Int?)? = nil) async {
+        guard let feed, !closing else { return }
         let kind = self.kind
+        if feed.isCodex, kind != .resume { return }
         closing = true
         inPopover = nil
-        await finish(key, kind: kind)
+        await finish(key, kind: kind, expectedResume: expectedResume)
     }
 
-    private func finish(_ key: String, kind: ClaudeMenuKind?) async {
+    private func finish(_ key: String, kind: ClaudeMenuKind?, expectedResume: (title: String, position: Int?)? = nil) async {
         guard let feed else { return }
         await settled()
         feed.actionError = nil
         var problem: String?
         var draftEnds = key == "enter"
         do {
-            if key == "esc", let m = feed.dialog?.resumeMenu, !m.search.isEmpty {
+            if key == "esc", !feed.isCodex, let m = feed.dialog?.resumeMenu, !m.search.isEmpty {
                 // Esc in the search would only empty it.
                 try await feed.typeAsPerson("ctrl+u")
                 draftEnds = true
@@ -712,6 +718,7 @@ final class ClaudeMenuDriver {
                         gone = true
                         break
                     }
+                    if feed.isCodex { draftEnds = true }
                     try await feed.typeAsPerson("esc")
                     _ = await changedScreen(from: before, within: 1.5)
                     gone = await menuGone(kind, within: 0.3)
@@ -721,10 +728,26 @@ final class ClaudeMenuDriver {
                 gone = true
                 problem = "Claude's menu isn't open any more: nothing was chosen."
             } else {
+                if feed.isCodex, kind == .resume {
+                    guard run == nil, watch == nil else { throw feed.fail("Wait for Codex's conversation list to update, then try again.") }
+                    let screen = try await feed.readScreen()
+                    guard let menu = ScreenPrompt.codexResumeMenu(screen: screen)?.resumeMenu,
+                          let selected = menu.entries.first(where: \.focused)
+                    else { throw feed.fail("Select a conversation to resume in Codex.") }
+                    if let expectedResume, selected.title != expectedResume.title ||
+                        (expectedResume.position != nil && menu.position != expectedResume.position)
+                    {
+                        throw feed.fail("Codex's selected conversation changed. Choose it again.")
+                    }
+                }
                 try await feed.typeAsPerson(key)
                 gone = await menuGone(kind, within: 2)
             }
-            if !gone { problem = "Claude's menu didn't close. Look in the terminal." }
+            if !gone { problem = "\(feed.agentName)'s menu didn't close. Look in the terminal." }
+            if gone, feed.isCodex, kind == .resume, key == "enter" {
+                feed.terminalSession?.draftEnded()
+                try await feed.identifyResumedCodex()
+            }
         } catch {
             problem = (error as? CoreError)?.message ?? error.localizedDescription
         }
@@ -819,7 +842,7 @@ extension TranscriptFeed {
     /// it at once, where keys from its API wait until 3 s after the
     /// person's last one.
     func typeAsPerson(_ key: String) async throws {
-        let terminal = try await attachedTerminal(for: "Claude's menu")
+        let terminal = try await attachedTerminal(for: "\(agentName)'s menu")
         terminal.view.send(txt: ClaudeMenuDriver.bytes(key))
     }
 
@@ -827,7 +850,7 @@ extension TranscriptFeed {
     /// capitals or accents), a letter at a time: `/resume`'s search drops
     /// a paste, and letters that come together read as one.
     func typeWords(_ text: String) async throws {
-        let terminal = try await attachedTerminal(for: "Claude's menu")
+        let terminal = try await attachedTerminal(for: "\(agentName)'s menu")
         for letter in text where !letter.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
             terminal.view.send(txt: String(letter))
             try await Task.sleep(for: .milliseconds(12))

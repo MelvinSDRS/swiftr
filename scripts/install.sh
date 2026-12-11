@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds Swiftr in Release, installs it as ~/Applications/Swiftr.app and
 # opens it. Needs Xcode and XcodeGen (brew install xcodegen).
+# Pass --build-only to compile and verify the signed app without installing.
 #
 # Without a team, the app is signed to run on this Mac only. To sign it with
 # your Apple developer team, give the team's ID once:
@@ -9,6 +10,12 @@
 # keychain: run the script from a terminal of your login session (Terminal.app
 # works), not from a shell started outside it (ssh, launchd's background).
 set -eu
+
+build_only=false
+if [ "${1:-}" = --build-only ]; then
+    build_only=true
+    shift
+fi
 
 cd "$(dirname "$0")/.."
 root=$(pwd)
@@ -51,6 +58,25 @@ case "$info" in
     *Signature=adhoc*) signed="signed for this Mac only" ;;
     *) signed="signed by $(printf '%s\n' "$info" | sed -n 's/^Authority=//p' | head -1)" ;;
 esac
+
+if "$build_only"; then
+    echo "Built: $built ($signed)"
+    exit 0
+fi
+
+# Keep the window where it is: test builds share the app's settings, and
+# may have saved another place for it since it last moved. Same place:
+# leave what AppKit saved with it (a tile).
+running=$(pgrep -f "^$dest/Contents/MacOS/Swiftr" | head -1)
+if [ -n "$running" ]; then
+    bundle=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$dest/Contents/Info.plist")
+    frame=$(osascript -l JavaScript "$root/scripts/window-frame.js" "$running" 2> /dev/null || true)
+    saved=$(defaults read "$bundle" "NSWindow Frame main" 2> /dev/null || true)
+    case "$saved" in
+        "$frame"*) ;;
+        *) defaults write "$bundle" "NSWindow Frame main" -string "$frame" ;;
+    esac
+fi
 
 # Quit every running copy (the old install, test builds): `open` could
 # otherwise bring one of them forward instead of starting the new one.

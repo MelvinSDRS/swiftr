@@ -26,13 +26,14 @@ enum Launch {
         // SwiftUI sets that style back on each update of a list. A value
         // System Settings has stored still wins over this one.
         UserDefaults.standard.register(defaults: ["AppleShowScrollBars": "WhenScrolling"])
-        // The window comes back where it was by its saved frame alone
-        // (`NSWindow Frame main`). macOS's own restoring of windows, at
-        // launch, put it back at half the screen's width and height
-        // whatever that frame said, and at times opened no window at all.
-        // Swiftr has nothing else for it to restore: the core keeps the
-        // tabs, and `view.json` what is shown.
+        // The window comes back where it was by the place Swiftr keeps
+        // (`WindowPlace`). macOS's own restoring of windows, at launch, put
+        // it back at half the screen's width and height whatever its saved
+        // frame said, and at times opened no window at all. Swiftr has
+        // nothing else for it to restore: the core keeps the tabs, and
+        // `view.json` what is shown.
         UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
+        WindowPlace.read()
         SwiftrApp.main()
     }
 }
@@ -83,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        WindowPlace.start()
         AppIconStyle.saved.apply()
         NSWindow.allowsAutomaticWindowTabbing = false
         // The key held to dictate (Settings › Dictation).

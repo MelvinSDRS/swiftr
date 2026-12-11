@@ -26,7 +26,9 @@ nonisolated enum DictationHelper {
             var buffer = Data()
             let input = FileHandle.standardInput
             while true {
-                let chunk = input.availableData
+                // This thread's own autorelease pool never drains: without
+                // one per read, it keeps every byte it reads.
+                let chunk = autoreleasepool { input.availableData }
                 // Swiftr closed the pipe: it quit, or crashed.
                 if chunk.isEmpty { exit(0) }
                 buffer.append(chunk)

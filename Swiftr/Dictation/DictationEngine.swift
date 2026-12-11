@@ -128,7 +128,9 @@ final class DictationEngine {
         var buffer = Data()
         let decoder = JSONDecoder()
         while true {
-            let chunk = reader.availableData
+            // This thread's own autorelease pool never drains: without one
+            // per read, it keeps every byte it reads.
+            let chunk = autoreleasepool { reader.availableData }
             if chunk.isEmpty { return }
             buffer.append(chunk)
             while let newline = buffer.firstIndex(of: 0x0A) {

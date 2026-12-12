@@ -146,10 +146,10 @@ struct DictationCancelButton: View {
 }
 
 /// The microphone beside Send: click to dictate into this field, click
-/// again to write it. Filled with the accent while it listens. None on an
-/// Intel Mac.
+/// again to write it. Filled with the theme's dictation color while it
+/// listens. None on an Intel Mac.
 struct DictationButton: View {
-    @Environment(\.themeAccent) private var themeAccent
+    @Environment(\.themeBubble) private var themeBubble
     @Environment(\.self) private var environment
     let address: String
     let size: Double
@@ -163,7 +163,7 @@ struct DictationButton: View {
         let dictation = Dictation.shared
         let active = dictation.shows(in: address)
         let writing = active && dictation.phase == .writing
-        let fill = themeAccent ?? Color.accentColor
+        let fill = themeBubble ?? Color.accentColor
         Button {
             dictation.toggle(for: address)
         } label: {
@@ -257,7 +257,7 @@ final class DictationHUD {
 private struct HUDCard: View {
     var body: some View {
         let dictation = Dictation.shared
-        let accent = dictation.model?.prefs.theme.accentColor.map { Color(nsColor: $0) } ?? .accentColor
+        let accent = dictation.model?.prefs.theme.bubbleColor.map { Color(nsColor: $0) } ?? .accentColor
         let card = Color(nsColor: .windowBackgroundColor)
         Group {
             if dictation.problem != nil {

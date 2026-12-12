@@ -5,15 +5,19 @@ import SwiftUI
 // Settings › Dictation's pictures: how a dictation goes, with the key to
 // hold in it; what the tidy-up takes out; what the vocabulary fixes.
 
-/// The theme's accent, which the Messages field's dictation shows in.
+/// The theme's colors as the Messages field shows them: its accent for
+/// Send, its dictation color for the voice.
 private struct DictationAccent: ViewModifier {
     @Environment(AppModel.self) private var model
 
     func body(content: Content) -> some View {
-        let accent = model.prefs.theme.accentColor.map { Color(nsColor: $0) } ?? .accentColor
+        let theme = model.prefs.theme
+        let accent = theme.accentColor.map { Color(nsColor: $0) } ?? .accentColor
+        let voice = theme.bubbleColor.map { Color(nsColor: $0) } ?? .accentColor
         content
             .environment(\.themeAccent, accent)
-            .tint(accent)
+            .environment(\.themeBubble, voice)
+            .tint(voice)
     }
 }
 
@@ -29,7 +33,7 @@ extension View {
 /// the voice, and the text in the field. With no key, the microphone's two
 /// clicks instead.
 struct DictationFlow: View {
-    @Environment(\.themeAccent) private var themeAccent
+    @Environment(\.themeBubble) private var themeBubble
     @State private var key = Dictation.key
     @State private var recording = false
     @State private var refused = false
@@ -38,7 +42,7 @@ struct DictationFlow: View {
     var body: some View {
         VStack(spacing: 14) {
             HStack(alignment: .top, spacing: 0) {
-                step(caption: firstCaption, tint: recording ? (refused ? .orange : themeAccent ?? .accentColor) : nil) {
+                step(caption: firstCaption, tint: recording ? (refused ? .orange : themeBubble ?? .accentColor) : nil) {
                     HStack(spacing: 6) {
                         if key == nil, !recording {
                             MicNode()
@@ -180,11 +184,11 @@ private struct FieldNode: View {
 
 /// The microphone beside Send, for a dictation without a key.
 private struct MicNode: View {
-    @Environment(\.themeAccent) private var themeAccent
+    @Environment(\.themeBubble) private var themeBubble
     @Environment(\.self) private var environment
 
     var body: some View {
-        let accent = themeAccent ?? .accentColor
+        let accent = themeBubble ?? .accentColor
         Circle()
             .fill(accent)
             .frame(width: 40, height: 40)
@@ -202,7 +206,7 @@ private struct MicNode: View {
 /// The key to hold, drawn as on the keyboard: a click on it, and the next
 /// key pressed takes its place. Esc keeps it.
 private struct HoldKeyRecorder: View {
-    @Environment(\.themeAccent) private var themeAccent
+    @Environment(\.themeBubble) private var themeBubble
     @Binding var key: DictationKey?
     @Binding var recording: Bool
     @Binding var refused: Bool
@@ -220,7 +224,7 @@ private struct HoldKeyRecorder: View {
                 .overlay {
                     if recording {
                         RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(refused ? Color.orange : themeAccent ?? .accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                            .strokeBorder(refused ? Color.orange : themeBubble ?? .accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                             .padding(-4)
                             .opacity(pulse ? 1 : 0.35)
                             .onAppear {

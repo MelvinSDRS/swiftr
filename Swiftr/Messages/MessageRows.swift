@@ -319,7 +319,8 @@ private struct PlanRow: View {
 extension EnvironmentValues {
     /// The theme's accent, for the Send button; nil for the Mac's.
     @Entry var themeAccent: Color? = nil
-    /// The theme's color for the person's bubbles; nil for the Mac's accent.
+    /// The theme's color for the person's bubbles and for dictation; nil
+    /// for the Mac's accent.
     @Entry var themeBubble: Color? = nil
     /// The pane's own color, under the field, the cards and the menus,
     /// which are solid (`paneSurface`).

@@ -470,7 +470,7 @@ struct VoiceWave: NSViewRepresentable {
     /// Shows the time spoken at the end, in type this big.
     var clockSize: CGFloat?
     var started = Date()
-    /// The theme's accent, else the system's.
+    /// The theme's dictation color, else the system's accent.
     var accent: Color?
 
     func makeNSView(context: Context) -> VoiceWaveView {
@@ -479,7 +479,7 @@ struct VoiceWave: NSViewRepresentable {
 
     func updateNSView(_ view: VoiceWaveView, context: Context) {
         let environment = context.environment
-        let colors = VoiceInk.colors(accent ?? environment.themeAccent ?? .accentColor, in: environment)
+        let colors = VoiceInk.colors(accent ?? environment.themeBubble ?? .accentColor, in: environment)
         let clockColor = Color.primary.opacity(0.55).resolve(in: environment).cgColor
         view.show(source: source, phase: phase, colors: colors, clockFont: clockSize, clockColor: clockColor, started: started)
     }
@@ -637,7 +637,7 @@ struct VoiceEdge: NSViewRepresentable {
     func updateNSView(_ view: VoiceEdgeView, context: Context) {
         let environment = context.environment
         view.show(source: source, phase: phase, corner: corner,
-                  colors: VoiceInk.colors(accent ?? environment.themeAccent ?? .accentColor, in: environment))
+                  colors: VoiceInk.colors(accent ?? environment.themeBubble ?? .accentColor, in: environment))
     }
 }
 

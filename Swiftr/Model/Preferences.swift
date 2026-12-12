@@ -12,7 +12,8 @@ nonisolated struct TerminalTheme: Codable, Equatable, Sendable {
     /// What Messages fills the Send button with; without it, the Mac's
     /// accent color.
     var accent: String? = nil
-    /// What Messages fills the person's bubbles with; without it, the accent.
+    /// What Messages fills the person's bubbles with, and what dictation
+    /// listens in; without it, the accent.
     var bubble: String? = nil
 
     static let catppuccinMocha = TerminalTheme(

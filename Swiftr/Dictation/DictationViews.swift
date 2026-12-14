@@ -22,6 +22,17 @@ struct DictationProblem: View {
                     .frame(maxWidth: inPanel ? 340 : nil, alignment: .leading)
                     .fixedSize(horizontal: inPanel, vertical: true)
                 switch dictation.fix {
+                case .copy(let text):
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        if NSPasteboard.general.setString(text, forType: .string) {
+                            dictation.clearProblem()
+                        }
+                    }
+                    .controlSize(.small)
+                    Button("Dismiss", systemImage: "xmark") { dictation.clearProblem() }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
                 case .microphone:
                     Button("Open System Settings") { Dictation.openMicrophoneSettings() }
                         .controlSize(.small)
@@ -186,7 +197,7 @@ struct DictationButton: View {
 
     private func help(_ active: Bool) -> String {
         if active { return "Write it" }
-        guard let key = Dictation.key else { return "Dictate" }
+        guard let key = DictationKeys.shared.key else { return "Dictate" }
         return "Dictate (or hold \(key.name))"
     }
 }
@@ -204,7 +215,7 @@ final class DictationHUD {
     func refresh() {
         let dictation = Dictation.shared
         let shown = dictation.address == nil && (dictation.phase != .idle || dictation.problem != nil)
-        guard shown, let window = dictation.anchorWindow ?? NSApp.keyWindow, window.isVisible else {
+        guard shown else {
             hide()
             return
         }
@@ -213,6 +224,19 @@ final class DictationHUD {
         let size = host.fittingSize
         // The card sits inside the room its glow takes.
         let room = VoiceEdgeView.room
+        panel.hidesOnDeactivate = !dictation.outside
+        if dictation.outside {
+            panel.parent?.removeChildWindow(panel)
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
+            guard let frame = screen?.visibleFrame else { hide(); return }
+            panel.setFrame(NSRect(x: frame.midX - size.width / 2, y: frame.minY + 28 - room,
+                                  width: size.width, height: size.height), display: true)
+            panel.orderFrontRegardless()
+            return
+        }
+        panel.collectionBehavior = []
+        guard let window = dictation.anchorWindow ?? NSApp.keyWindow, window.isVisible else { hide(); return }
         // Centered on what it writes into: near the bottom of a terminal,
         // under a small field.
         let anchor = dictation.anchorRect ?? window.frame

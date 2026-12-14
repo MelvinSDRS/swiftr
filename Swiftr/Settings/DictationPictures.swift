@@ -44,11 +44,7 @@ struct DictationFlow: View {
             HStack(alignment: .top, spacing: 0) {
                 step(caption: firstCaption, tint: recording ? (refused ? .orange : themeBubble ?? .accentColor) : nil) {
                     HStack(spacing: 6) {
-                        if key == nil, !recording {
-                            MicNode()
-                        } else {
-                            HoldKeyRecorder(key: $key, recording: $recording, refused: $refused)
-                        }
+                        HoldKeyRecorder(key: $key, recording: $recording, refused: $refused)
                         KeyChoices(key: $key, recording: $recording)
                     }
                 }
@@ -69,6 +65,7 @@ struct DictationFlow: View {
             }
         }
         .padding(.vertical, 14)
+        .onChange(of: DictationKeys.shared.key) { _, new in key = new }
         .animation(.snappy(duration: 0.25), value: key)
         .animation(.snappy(duration: 0.2), value: recording)
         .accessibilityElement(children: .contain)
@@ -219,26 +216,36 @@ private struct HoldKeyRecorder: View {
         Button {
             recording ? stop() : record()
         } label: {
-            HoldKeyCaps(key: key)
-                .opacity(recording ? 0.35 : 1)
-                .overlay {
-                    if recording {
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(refused ? Color.orange : themeBubble ?? .accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-                            .padding(-4)
-                            .opacity(pulse ? 1 : 0.35)
-                            .onAppear {
-                                withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { pulse = true }
-                            }
-                            .onDisappear { pulse = false }
-                    }
+            Group {
+                if key == nil, !recording {
+                    MicNode()
+                } else {
+                    HoldKeyCaps(key: key)
                 }
-                .modifier(Shake(amount: refused ? 1 : 0))
-                .contentShape(.rect)
+            }
+            .opacity(recording ? 0.35 : 1)
+            .overlay {
+                if recording {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .strokeBorder(refused ? Color.orange : themeBubble ?? .accentColor, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                        .padding(-4)
+                        .opacity(pulse ? 1 : 0.35)
+                        .onAppear {
+                            withAnimation(.easeInOut(duration: 0.7).repeatForever(autoreverses: true)) { pulse = true }
+                        }
+                        .onDisappear { pulse = false }
+                }
+            }
+            .modifier(Shake(amount: refused ? 1 : 0))
+            .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .help(recording ? "Press the key to hold, or Esc to keep \(key?.name ?? "none")" : "\(key?.name ?? "No key") · Click to choose another key")
         .accessibilityLabel("Key to hold: \(key?.name ?? "none")")
+        .onChange(of: recording) { _, on in on ? record() : stop() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+            if recording { stop() }
+        }
         .onDisappear { stop() }
         #if DEBUG
         .onReceive(NotificationCenter.default.publisher(for: .swiftrDebugDictationRecord)) { note in
@@ -335,6 +342,8 @@ private struct HoldKeyCaps: View {
             if let key {
                 if let modifier = Self.modifiers[key.code] {
                     BigKeyCap(sign: modifier.sign, symbol: modifier.symbol, word: modifier.word, right: modifier.right, width: 84)
+                } else if key.modifiers.nonzeroBitCount >= 2 {
+                    BigKeyCap(sign: key.name, width: 104)
                 } else {
                     ForEach(Self.signs(key.modifiers), id: \.self) { sign in
                         BigKeyCap(sign: sign, width: 44)
@@ -435,6 +444,8 @@ private struct KeyChoices: View {
 
     var body: some View {
         Menu {
+            Button("Record Shortcut…") { recording = true }
+            Divider()
             Button("Right Option") { set(.rightOption) }
             Button("Right Command") { set(DictationKey(code: 54)) }
             Button("Fn (Globe)") { set(DictationKey(code: 63)) }
@@ -453,6 +464,7 @@ private struct KeyChoices: View {
         .fixedSize()
         .help("Other keys")
         .opacity(recording ? 0 : 1)
+        .disabled(recording)
     }
 
     private func set(_ new: DictationKey?) {

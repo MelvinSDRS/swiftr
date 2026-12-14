@@ -71,6 +71,21 @@ import Testing
         #expect(hold.keyUp(code: 49, at: 2.1) == (.none, false))
     }
 
+    @Test func repeatsBelongToTheInitialPress() {
+        var hold = DictationHold(key: DictationKey(code: 49, modifiers: DictationKey.control))
+        #expect(hold.keyDown(code: 49, flags: DictationKey.control, isRepeat: true, at: 0) == (.none, false))
+        #expect(hold.keyDown(code: 49, flags: DictationKey.control, isRepeat: false, at: 1) == (.start, true))
+        #expect(hold.keyDown(code: 49, flags: 0, isRepeat: true, at: 1.5) == (.none, true))
+        #expect(hold.keyUp(code: 49, at: 2) == (.finish, true))
+    }
+
+    @Test func changingAppsMidShortcutDropsTheRelease() {
+        var hold = DictationHold(key: DictationKey(code: 96, label: "F5"))
+        #expect(hold.keyDown(code: 96, flags: DictationKey.function, isRepeat: false, at: 0) == (.start, true))
+        #expect(hold.interrupted() == .cancel)
+        #expect(hold.keyUp(code: 96, at: 1) == (.none, false))
+    }
+
     @Test func namesAndSettings() throws {
         #expect(DictationKey.rightOption.name == "Right Option")
         #expect(DictationKey(code: 63).name == "Fn")
@@ -210,6 +225,14 @@ import Testing
         #expect(DictationText.insert(", puis teste.", into: "Corrige", at: 7) == ("Corrige, puis teste.", 20))
         #expect(DictationText.insert("ComposerField", into: "Voir ()", at: 6) == ("Voir (ComposerField)", 19))
         #expect(DictationText.insert("  ", into: "abc", at: 1) == ("abc", 1))
+    }
+
+    @Test func typingInAnotherAppKeepsUnicodeIntact() {
+        let text = String(repeating: "a", count: 19) + "🎙️ café à Montréal, 你好！"
+        let chunks = DictationText.keyEvents(for: text)
+        #expect(chunks.allSatisfy { $0.count <= 20 })
+        #expect(chunks.map { String(decoding: $0, as: UTF16.self) }.joined() == text)
+        #expect(DictationText.keyEvents(for: "").isEmpty)
     }
 
     @Test func wordsTakeCoheresTimesInOrder() {

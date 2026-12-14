@@ -130,8 +130,11 @@ public struct DictationHold: Sendable {
     /// key from the rest of the app: the dictation key itself is kept,
     /// others go through.
     public mutating func keyDown(code: UInt16, flags: UInt, isRepeat: Bool, at time: Double) -> (Action, swallow: Bool) {
-        if !key.isModifier, code == key.code, flags & DictationKey.modifierMask == key.modifiers {
-            if held || isRepeat { return (.none, true) }
+        // A repeat belongs to its original press, even when the modifiers
+        // have since changed. Never take over a key held for another app.
+        if !key.isModifier, code == key.code {
+            if held { return (.none, true) }
+            guard !isRepeat, flags & DictationKey.modifierMask == key.modifiers else { return (.none, false) }
             held = true
             since = time
             return (.start, true)

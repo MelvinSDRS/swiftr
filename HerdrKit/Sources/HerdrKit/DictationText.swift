@@ -242,17 +242,39 @@ public enum DictationText {
         let at = max(0, min(offset, ns.length))
         let before = ns.substring(to: at)
         let after = ns.substring(from: at)
+        let piece = insertion(dictated, before: before.last, after: after.first)
+        return (before + piece + after, at + piece.utf16.count)
+    }
+
+    /// Only the two characters beside the selection matter for spacing.
+    public static func insertion(_ dictated: String, before: Character?, after: Character?) -> String {
         var piece = dictated.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !piece.isEmpty else { return (text, at) }
-        if let last = before.last, !last.isWhitespace, !"([{\"'“‘«/".contains(last),
+        guard !piece.isEmpty else { return "" }
+        if let last = before, !last.isWhitespace, !"([{\"'“‘«/".contains(last),
            let first = piece.first, !",.;:!?)]}…".contains(first)
         {
             piece = " " + piece
         }
-        if let next = after.first, next.isLetter || next.isNumber || "([{\"“«".contains(next) {
+        if let next = after, next.isLetter || next.isNumber || "([{\"“«".contains(next) {
             piece += " "
         }
-        return (before + piece + after, at + (piece as NSString).length)
+        return piece
+    }
+
+    /// A keyboard event carries at most 20 UTF-16 units. Keep both halves
+    /// of a surrogate pair together when typing into another app.
+    public static func keyEvents(for text: String) -> [[UInt16]] {
+        var chunks: [[UInt16]] = []
+        var chunk: [UInt16] = []
+        for scalar in text.unicodeScalars {
+            if chunk.count + scalar.utf16.count > 20 {
+                chunks.append(chunk)
+                chunk = []
+            }
+            chunk.append(contentsOf: scalar.utf16)
+        }
+        if !chunk.isEmpty { chunks.append(chunk) }
+        return chunks
     }
 
     // MARK: Word times

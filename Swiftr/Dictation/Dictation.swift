@@ -43,6 +43,7 @@ final class Dictation {
     enum Fix {
         case microphone
         case model
+        case copy(String)
     }
     @ObservationIgnored weak var model: AppModel?
     /// Where the panel shows, for a terminal or another field: the window,
@@ -53,6 +54,8 @@ final class Dictation {
     @ObservationIgnored private let mic = MicCapture()
     @ObservationIgnored private weak var targetView: NSView?
     @ObservationIgnored private var targetAddress: String?
+    @ObservationIgnored private var outsideTarget: DictationTarget?
+    @ObservationIgnored private(set) var outside = false
     @ObservationIgnored private var job = 0
     /// The helper's job for a dictation it hears while it's said (Nano),
     /// how much of the sound went to it, and what sends the rest.
@@ -123,10 +126,16 @@ final class Dictation {
     /// none, for whatever has the keyboard: the key's dictation, whose
     /// problems wait for `sayWhyNot`. Returns whether it listens.
     @discardableResult
-    func start(for address: String? = nil, byKey: Bool = false) -> Bool {
-        guard phase != .listening else { return false }
+    func start(for address: String? = nil, byKey: Bool = false, outside: Bool = false) -> Bool {
+        guard phase == .idle else { return false }
+        // Don't lose a previous dictation to a retry or a modifier tap.
+        if case .copy = fix {
+            DictationHUD.shared.refresh()
+            return false
+        }
         unsaid = nil
-        anchorWindow = NSApp.keyWindow
+        self.outside = outside
+        anchorWindow = outside ? nil : NSApp.keyWindow
         anchorRect = nil
         func refuse(_ message: String, _ fix: Fix? = nil) -> Bool {
             if byKey {
@@ -154,7 +163,12 @@ final class Dictation {
         default:
             return refuse("Swiftr may not use the microphone.", .microphone)
         }
-        guard chooseTarget(address) else {
+        if outside {
+            targetView = nil
+            targetAddress = nil
+            outsideTarget = DictationTarget()
+            guard outsideTarget != nil else { return refuse("Click in a text field to dictate.") }
+        } else if !chooseTarget(address) {
             return refuse("Click where the text should go, then dictate.")
         }
         if let view = targetView, let window = view.window {
@@ -168,6 +182,7 @@ final class Dictation {
                 meter.push(levels, endingAt: end)
             }
         } catch {
+            outsideTarget = nil
             return refuse(error.localizedDescription)
         }
         job += 1
@@ -287,6 +302,7 @@ final class Dictation {
         level = 0
         targetView = nil
         targetAddress = nil
+        outsideTarget = nil
     }
 
     private func write(_ samples: [Float]) {
@@ -321,6 +337,12 @@ final class Dictation {
                 #endif
                 if text.isEmpty {
                     show("Nothing was heard: check the microphone in System Settings › Sound.", in: address)
+                } else if outside {
+                    let inserted = await outsideTarget?.insert(text)
+                    guard job == self.job else { return }
+                    if inserted != true {
+                        show("Couldn’t confirm insertion. Copy or dismiss this dictation to continue.", fix: .copy(text), in: nil)
+                    }
                 } else {
                     insert(text)
                 }
@@ -398,10 +420,8 @@ final class Dictation {
             let range = field.selectedRange()
             let ns = field.string as NSString
             // The selection goes, as typing over it would.
-            let around = ns.replacingCharacters(in: range, with: "")
-            let (_, caret) = DictationText.insert(text, into: around, at: range.location)
-            let piece = (DictationText.insert(text, into: around, at: range.location).text as NSString)
-                .substring(with: NSRange(location: range.location, length: caret - range.location))
+            let piece = DictationText.insertion(text, before: ns.substring(to: range.location).last,
+                                                after: ns.substring(from: NSMaxRange(range)).first)
             field.insertText(piece, replacementRange: range)
             return
         }
@@ -427,6 +447,8 @@ final class Dictation {
         self.fix = fix
         problem = message
         problemTask?.cancel()
+        // A transcript that didn't reach its destination must stay available.
+        if case .copy = fix { return }
         problemTask = Task {
             guard (try? await Task.sleep(for: .seconds(fix == nil ? 4 : 8))) != nil else { return }
             clearProblem()
@@ -461,6 +483,7 @@ final class Dictation {
     /// for the panel, ":key" for the key's hint; "idle" ends it.
     func debugLook(_ look: String) {
         let parts = look.split(separator: ":").map(String.init)
+        outside = false
         let inPanel = parts.contains("panel")
         anchorWindow = NSApp.windows.first { $0.isVisible && $0.canBecomeMain }
         anchorRect = nil
@@ -512,6 +535,7 @@ final class Dictation {
         }
         job += 1
         targetView = nil
+        outside = false
         targetAddress = address ?? model?.focusedAddress
         self.address = targetAddress
         sent = 0

@@ -18,6 +18,13 @@ struct DictationSettings: View {
         Form {
             Section {
                 DictationFlow()
+                SystemWideDictation()
+            } header: {
+                Text("Shortcut")
+            } footer: {
+                SettingsNote("You can also click the microphone beside Send.")
+            }
+            Section {
                 ForEach(DictationCatalog.speechModels) { model in
                     DictationModelRow(model: model)
                 }
@@ -30,8 +37,6 @@ struct DictationSettings: View {
                 }
             } header: {
                 Text("Speech to text")
-            } footer: {
-                SettingsNote("Or click the microphone beside Send. The text goes where the cursor is; nothing is sent.")
             }
             Section {
                 HStack(spacing: 12) {
@@ -74,6 +79,44 @@ struct DictationSettings: View {
         }
         .formStyle(.grouped)
         .dictationAccent()
+    }
+}
+
+private struct SystemWideDictation: View {
+    @Bindable private var keys = DictationKeys.shared
+
+    var body: some View {
+        Toggle(isOn: $keys.systemWide) {
+            Text("Dictate in other apps")
+            Text(keys.key == nil ? "Set a shortcut first." : "Hold the same shortcut in a text field while Swiftr is open.")
+        }
+        .toggleStyle(.switch)
+        .disabled(keys.key == nil)
+
+        switch keys.access {
+        case .needsAccessibility:
+            permission("Allow Swiftr in Accessibility to insert text in other apps.", button: "Open Accessibility…")
+        case .needsInputMonitoring:
+            permission("Allow Swiftr in Input Monitoring to detect the shortcut. If it’s already on, remove Swiftr from the list and add it again.",
+                       button: "Open Input Monitoring…")
+        case .needsPostEvent:
+            permission("Allow Swiftr to intercept this shortcut, or use a single modifier such as Right Option.",
+                       button: "Open Accessibility…")
+        case .unavailable:
+            permission("Swiftr couldn’t listen for the shortcut. It will try again automatically.",
+                       button: "Open Input Monitoring…")
+        case .off, .ready:
+            EmptyView()
+        }
+    }
+
+    private func permission(_ message: String, button: String) -> some View {
+        HStack {
+            SettingsNote(message)
+            Spacer()
+            Button(button) { keys.openPermissionSettings() }
+                .controlSize(.small)
+        }
     }
 }
 

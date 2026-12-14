@@ -67,7 +67,7 @@ public final class ModCenter {
            let stored = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             shared = stored
         }
-        dataSnapshot["home"] = ModJSON.text(userHome)
+        dataSnapshot["home"] = ModJSON.text(person)
         dataSnapshot["appHome"] = ModJSON.text(home.path)
         // Not `ProcessInfo.hostName`: that asks the network and can hold
         // the app's start for many seconds.

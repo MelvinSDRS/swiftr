@@ -130,6 +130,24 @@ export default class Spinner extends View {
         #expect(right.minX == 100)
     }
 
+    /// The app makes its center without a stand-in home: home() is then the person's.
+    @Test func homeIsThePersonsWhenNoStandInIsGiven() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "modkit-tests-\(UUID().uuidString)")
+        let folder = root.appending(path: "mods/where")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("""
+        import { View, div } from "gpui-kit";
+        import { home } from "herdr";
+        export default class Where extends View { render() { return div().child("home=" + home()); } }
+        """.utf8).write(to: folder.appending(path: "main.js"))
+        let center = ModCenter(home: root, host: NotingHost())
+        center.setData("theme", ModTheme.colors(from: ["background": "#1f2126", "foreground": "#d7dae0"]))
+        let view = ModView(copy: try center.runtime(folder: folder, granted: []).makeCopy(slot: "test"))
+        view.setFrameSize(CGSize(width: 300, height: 100))
+        view.renderNow()
+        #expect(view.texts() == ["home=" + FileManager.default.homeDirectoryForCurrentUser.path])
+    }
+
     @Test func aProgramRunsOnlyWhenAllowed() async throws {
         let home = try Home(["runner": runner])
         let refused = try home.view("runner")

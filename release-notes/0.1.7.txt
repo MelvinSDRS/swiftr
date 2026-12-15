@@ -1,0 +1,14 @@
+What's New
+• Dictate in other apps with your Swiftr shortcut. Turn it on in Settings › Dictation.
+• Choose Cohere Transcribe 2 or Nano for dictation. Nano is the new default.
+• Search and resume past Codex conversations with /resume in Messages.
+
+Improvements
+• Nano transcribes as you speak, so text appears sooner when you release the shortcut.
+• Swiftr uses less memory during long sessions and dictation.
+
+Bug Fixes
+• Messages loads earlier turns even when the conversation is too short to scroll.
+• Swiftr reopens on the screen where you left it.
+• The selection stays aligned when you drag tabs or switch spaces.
+• Mods can read your home folder again.

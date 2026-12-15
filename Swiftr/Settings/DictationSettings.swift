@@ -14,7 +14,7 @@ struct DictationSettings: View {
         let library = DictationLibrary.shared
         let tidyReady = library.isInstalled(DictationCatalog.tidy)
         let activeSpeech = library.activeSpeech(preferred: selectedSpeech)
-        let usesCohere = activeSpeech.map { $0.id != DictationCatalog.speech.id } ?? false
+        let usesCohere = (activeSpeech ?? DictationCatalog.defaultSpeech).id != DictationCatalog.parakeetUltra.id
         Form {
             Section {
                 DictationFlow()

@@ -597,15 +597,20 @@ private struct AgentsPage: View {
 /// How a dictation goes, with the key to hold, and the models it runs on.
 private struct DictationPage: View {
     var body: some View {
+        let speech = DictationLibrary.shared.activeSpeech ?? DictationCatalog.defaultSpeech
         Page(title: "Dictate your messages", subtitle: "Hold the key, speak, let go. What you say stays on this Mac.") {
             VStack(spacing: 10) {
                 DictationFlow()
                 RowBox {
-                    modelRow(DictationCatalog.speech)
-                    Divider().padding(.leading, 50)
-                    modelRow(DictationCatalog.tidy)
-                    Divider().padding(.leading, 50)
-                    modelRow(DictationCatalog.vocabulary)
+                    modelRow(speech)
+                    if speech.id == DictationCatalog.parakeetUltra.id {
+                        Divider().padding(.leading, 50)
+                        modelRow(DictationCatalog.tidy)
+                    }
+                    if DictationCatalog.checksNames(speech) {
+                        Divider().padding(.leading, 50)
+                        modelRow(DictationCatalog.vocabulary)
+                    }
                 }
                 DownloadsNote()
             }

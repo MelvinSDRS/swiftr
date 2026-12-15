@@ -34,11 +34,13 @@ nonisolated struct DictationModel: Identifiable, Sendable {
 /// The models dictation offers for speech and its optional passes.
 nonisolated enum DictationCatalog {
     #if arch(arm64)
-    static let speechModels: [DictationModel] = [speech, cohereNano, cohere]
+    static let speechModels: [DictationModel] = [cohereNano, parakeetUltra, cohere]
     #else
     // Nano runs on Apple silicon's GPU alone.
-    static let speechModels: [DictationModel] = [speech, cohere]
+    static let speechModels: [DictationModel] = [parakeetUltra, cohere]
     #endif
+    // Without a saved choice, DictationLibrary uses the first installed model in this order.
+    static let defaultSpeech = speechModels[0]
     static let models: [DictationModel] = speechModels + [vocabulary, tidy]
 
     /// Whether Parakeet CTC checks the names against the sound after
@@ -55,7 +57,7 @@ nonisolated enum DictationCatalog {
     /// Parakeet Ultra, NVIDIA's Parakeet TDT 0.6B v3 trained further by
     /// moondream, for the Neural Engine: 25 European languages, and it
     /// finds which one it hears.
-    static let speech = DictationModel(
+    static let parakeetUltra = DictationModel(
         id: DictationSpeechModel.parakeetUltra.rawValue, role: .speech, name: "Parakeet Ultra", maker: "NVIDIA and moondream, Core ML by FluidInference",
         about: "Hears 25 languages, on the Neural Engine",
         hub: HubRepo(repo: "FluidInference/parakeet-ultra-coreml", revision: "95eaa59a39d4394f047a4dc5cce480388a60d1b6",

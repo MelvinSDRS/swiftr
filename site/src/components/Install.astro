@@ -27,8 +27,8 @@ const news = release.sections[0];
     {
       news && (
         <div id="new" class="scroll-mt-28">
-          <h3 class="text-xl font-medium">New in {release.version}</h3>
-          <ul class="notes mt-4 border-b border-line">
+          <h3 class="text-xl font-medium">New in <span data-release-version>{release.version}</span></h3>
+          <ul data-release-notes class="notes mt-4 border-b border-line">
             {news.items.map((item) => (
               <li class="ruled">{item}</li>
             ))}
@@ -43,7 +43,7 @@ const news = release.sections[0];
 </section>
 
 <style>
-  .notes li {
+  .notes :global(li) {
     padding-block: 0.8rem;
     color: var(--color-ash);
     font-size: 0.9375rem;

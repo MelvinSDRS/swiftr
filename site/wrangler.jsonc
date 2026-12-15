@@ -2,9 +2,11 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "swiftr-site",
   "compatibility_date": "2026-11-17",
-  // A static site: Cloudflare serves the files Astro builds, with no Worker code.
+  "main": "./worker.ts",
   "assets": {
     "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/"],
     "not_found_handling": "404-page"
   },
   "routes": [{ "pattern": "swiftr.dev", "custom_domain": true }]

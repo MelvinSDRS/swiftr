@@ -9,3 +9,19 @@ export const site = {
   brew: 'brew install --cask melvinsdrs/tap/swiftr',
   herdr: 'https://herdr.dev',
 } as const;
+
+// What search engines read about the app.
+export function softwareDetails(version: string, url: URL, description: string) {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'SoftwareApplication',
+    name: site.name,
+    description,
+    url,
+    applicationCategory: 'DeveloperApplication',
+    operatingSystem: 'macOS 26 or later',
+    softwareVersion: version,
+    downloadUrl: site.download,
+    offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+  };
+}

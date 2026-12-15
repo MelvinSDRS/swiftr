@@ -1,6 +1,5 @@
 /**
  * www.swiftr.dev sends every request to swiftr.dev, same path and query.
- * It is a Worker of its own so that the site stays plain files, served with no code run.
  */
 export default {
   fetch(request: Request): Response {

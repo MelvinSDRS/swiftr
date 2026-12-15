@@ -1,6 +1,6 @@
 /**
- * The newest release, read from the app's own notes in `release-notes/<version>.txt`,
- * the files `scripts/release.sh` publishes. The page never needs a version typed by hand.
+ * Static fallback for previews and GitHub outages. The Worker replaces it
+ * with the latest published release when serving the home page.
  */
 
 export interface ReleaseSection {

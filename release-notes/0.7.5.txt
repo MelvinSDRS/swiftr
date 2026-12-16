@@ -1,0 +1,7 @@
+What's New
+• Choose which apps ignore the dictation shortcut in Settings › Dictation › Excluded apps.
+• Add several apps at once and change the list without restarting Swiftr.
+
+Bug Fixes
+• Dictated text now appears in Codex and other Chromium editors that previously stayed empty.
+• Swiftr gives slower editors more time to insert long dictations before offering Copy.

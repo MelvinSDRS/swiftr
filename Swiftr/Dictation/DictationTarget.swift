@@ -10,33 +10,37 @@ struct DictationTarget {
     private let selection: CFRange?
 
     init?() {
-        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-              pid != ProcessInfo.processInfo.processIdentifier,
+        guard let pid = DictationKeys.shared.externalApplication?.processIdentifier,
               let field = Self.focused(in: pid) else { return nil }
         self.pid = pid
         self.field = field
         selection = Self.selectedRange(of: field)
     }
 
-    private var stillFocused: Bool {
-        guard DictationKeys.shared.systemWide, AXIsProcessTrusted(),
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+    private func stillFocused(at offset: Int = 0) -> Bool {
+        guard AXIsProcessTrusted(),
+              DictationKeys.shared.externalApplication?.processIdentifier == pid,
               let current = Self.focused(in: pid), CFEqual(field, current) else { return false }
         guard let selection else { return true }
         guard let now = Self.selectedRange(of: current) else { return false }
-        return now.location == selection.location && now.length == selection.length
+        return now.location - selection.location == offset && now.length == (offset == 0 ? selection.length : 0)
     }
 
     func insert(_ text: String) async -> Bool {
-        guard stillFocused else { return false }
+        guard stillFocused() else { return false }
         let piece = selection.map {
             DictationText.insertion(text, before: neighbor(at: $0.location - 1),
                                     after: neighbor(at: $0.location + $0.length))
         } ?? text
+        // Chromium (including Electron) reports a successful AXSelectedText
+        // write even when its web editor stays empty. Choose one input
+        // method up front so a delayed AX write can never double the text.
+        let chromium = Self.attribute("ChromeAXNodeId", of: field) != nil
         var writable = DarwinBoolean(false)
-        if AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &writable) == .success,
+        if !chromium,
+           AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &writable) == .success,
            writable.boolValue {
-            guard stillFocused else { return false }
+            guard stillFocused() else { return false }
             return AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, piece as CFString) == .success
         }
 
@@ -44,20 +48,39 @@ struct DictationTarget {
         // address an identifiable text control, never a generic app window.
         guard let selection, let role = Self.attribute(kAXRoleAttribute, of: field) as? String,
               [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role),
-              piece.rangeOfCharacter(from: .controlCharacters) == nil, stillFocused else { return false }
-        for chunk in DictationText.keyEvents(for: piece) {
-            guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
-                  let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else { return false }
-            for event in [down, up] {
-                event.flags = []
-                event.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
-                event.postToPid(pid)
+              piece.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
+        let chunks = DictationText.keyEvents(for: piece, singleUnit: chromium)
+        guard !chunks.isEmpty else { return false }
+        // Bound the number of in-flight keystrokes. Recheck the target
+        // and caret before continuing a long dictation.
+        let batchSize = 64
+        var sent = 0
+        for start in stride(from: 0, to: chunks.count, by: batchSize) {
+            guard stillFocused(at: sent) else { return false }
+            for chunk in chunks[start...].prefix(batchSize) {
+                guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
+                      let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false) else { return false }
+                for event in [down, up] {
+                    event.flags = []
+                    event.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
+                    event.postToPid(pid)
+                }
+                sent += chunk.count
             }
+            guard await confirmedInsertion(from: selection.location, count: sent) else { return false }
         }
-        // Posting is asynchronous. Offer Copy if the editor ignored input.
-        try? await Task.sleep(for: .milliseconds(150))
-        guard let now = Self.selectedRange(of: field) else { return false }
-        return now.length == 0 && now.location - selection.location == piece.utf16.count
+        return true
+    }
+
+    /// Posting and the editor's accessibility updates are asynchronous.
+    /// If the caret never catches up, offer Copy without retrying.
+    private func confirmedInsertion(from start: Int, count: Int) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(3)
+        repeat {
+            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return false }
+            if let now = Self.selectedRange(of: field), now.length == 0, now.location - start == count { return true }
+        } while ContinuousClock.now < deadline
+        return false
     }
 
     private static func focused(in pid: pid_t) -> AXUIElement? {

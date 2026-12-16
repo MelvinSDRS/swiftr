@@ -1,6 +1,7 @@
 import AppKit
 import HerdrKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The Dictation pane, a section for each thing it does: how a dictation
 /// goes and the key to hold; the tidy-up; the names to write as spelled.
@@ -19,6 +20,7 @@ struct DictationSettings: View {
             Section {
                 DictationFlow()
                 SystemWideDictation()
+                DictationExclusions()
             } header: {
                 Text("Shortcut")
             } footer: {
@@ -117,6 +119,95 @@ private struct SystemWideDictation: View {
             Button(button) { keys.openPermissionSettings() }
                 .controlSize(.small)
         }
+    }
+}
+
+private struct DictationExclusions: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var invalidSelection = false
+    private let keys = DictationKeys.shared
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Excluded apps")
+                    SettingsNote("Swiftr ignores the dictation shortcut in these apps.")
+                }
+                Spacer()
+                Button("Add Apps…", action: chooseApps)
+            }
+
+            ForEach(keys.excludedApps.sorted { $0.value.localizedStandardCompare($1.value) == .orderedAscending }, id: \.key) { id, name in
+                VStack(spacing: 8) {
+                    Divider()
+                    appRow(id: id, name: name)
+                }
+                .padding(.top, 8)
+                .transition(rowTransition)
+            }
+        }
+        .alert("Some apps couldn’t be added", isPresented: $invalidSelection) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Choose apps other than Swiftr that have a bundle identifier.")
+        }
+    }
+
+    private func appRow(id: String, name: String) -> some View {
+        HStack(spacing: 8) {
+            if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                    .resizable()
+                    .frame(width: 22, height: 22)
+                    .accessibilityHidden(true)
+            }
+            Text(name)
+                .lineLimit(1)
+                .help(id)
+            Spacer()
+            Button {
+                withAnimation(animation) { keys.excludedApps[id] = nil }
+            } label: {
+                Image(systemName: "minus.circle")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(name) from excluded apps")
+            .help("Remove \(name) from excluded apps")
+        }
+    }
+
+    // Leave room for each row before fading in its icon, name and button.
+    private var rowTransition: AnyTransition {
+        reduceMotion ? .identity : .asymmetric(
+            insertion: .opacity.animation(.easeIn(duration: 0.1).delay(0.12)),
+            removal: .opacity.animation(.easeOut(duration: 0.08))
+        )
+    }
+
+    private var animation: Animation? {
+        reduceMotion ? nil : .smooth(duration: 0.22)
+    }
+
+    private func chooseApps() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL.applicationDirectory
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Exclude"
+        panel.message = "Choose apps where Swiftr should ignore the dictation shortcut."
+        guard panel.runModal() == .OK else { return }
+        var apps = keys.excludedApps
+        for url in panel.urls {
+            guard let id = Bundle(url: url)?.bundleIdentifier, !id.isEmpty, id != Bundle.main.bundleIdentifier else {
+                invalidSelection = true
+                continue
+            }
+            let displayName = FileManager.default.displayName(atPath: url.path)
+            apps[id] = displayName.hasSuffix(".app") ? String(displayName.dropLast(4)) : displayName
+        }
+        withAnimation(animation) { keys.excludedApps = apps }
     }
 }
 

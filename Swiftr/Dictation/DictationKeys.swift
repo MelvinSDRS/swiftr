@@ -17,6 +17,22 @@ final class DictationKeys {
         }
     }
 
+    // Bundle IDs survive moves and updates. Keep the display name so an
+    // app can still be identified and removed after an uninstall.
+    private static let exclusionsDefaults = "dictationExcludedApps"
+    var excludedApps = UserDefaults.standard.dictionary(forKey: exclusionsDefaults) as? [String: String] ?? [:] {
+        didSet { UserDefaults.standard.set(excludedApps, forKey: Self.exclusionsDefaults) }
+    }
+
+    /// Check before consuming a shortcut, again after the hold delay,
+    /// and before writing. Swiftr's own fields use the local monitor.
+    var externalApplication: NSRunningApplication? {
+        guard systemWide, let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return nil }
+        if let id = app.bundleIdentifier, excludedApps[id] != nil { return nil }
+        return app
+    }
+
     enum Access { case off, needsAccessibility, needsInputMonitoring, needsPostEvent, unavailable, ready }
     private(set) var access = Access.off
     private(set) var key: DictationKey?
@@ -183,6 +199,10 @@ final class DictationKeys {
             guard type == (hold.key.isModifier ? .flagsChanged : .keyDown),
                   event.getIntegerValueField(.keyboardEventKeycode) == hold.key.code else { return false }
         }
+        guard externalApplication != nil else {
+            if hold.held { interrupt() }
+            return false
+        }
         guard let keyEvent = NSEvent(cgEvent: event) else { return false }
         return handle(keyEvent, outside: true)
     }
@@ -221,6 +241,10 @@ final class DictationKeys {
             let wait = action == .start && hold.key.isModifier ? 0.1 : 0
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [generation] in
                 guard self.generation == generation, !NSApp.isActive else { return }
+                guard self.externalApplication != nil else {
+                    self.interrupt()
+                    return
+                }
                 if action == .start, self.hold?.held != true { return }
                 self.apply(action, outside: true)
             }

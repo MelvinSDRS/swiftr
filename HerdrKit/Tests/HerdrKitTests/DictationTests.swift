@@ -235,6 +235,12 @@ import Testing
         #expect(DictationText.keyEvents(for: "").isEmpty)
     }
 
+    @Test func chromiumGetsOneUnitPerEventOrNothing() {
+        let chunks = DictationText.keyEvents(for: "Dicte\u{301}e à Montréal, 你好 !", singleUnit: true)
+        #expect(chunks == "Dictée à Montréal, 你好 !".utf16.map { [$0] })
+        #expect(DictationText.keyEvents(for: "Avant 🎙 après", singleUnit: true).isEmpty)
+    }
+
     @Test func wordsTakeCoheresTimesInOrder() {
         // Cohere times the words with letters or digits; "—" has none.
         let words = DictationText.timedWords("Ouvre Swifter, puis — 2 onglets.",

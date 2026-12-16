@@ -263,7 +263,15 @@ public enum DictationText {
 
     /// A keyboard event carries at most 20 UTF-16 units. Keep both halves
     /// of a surrogate pair together when typing into another app.
-    public static func keyEvents(for text: String) -> [[UInt16]] {
+    /// Chromium editors can drop events containing more than one unit.
+    /// Compose accents first. If a scalar still needs two units, leave
+    /// the whole dictation for Copy instead of typing a partial sentence.
+    public static func keyEvents(for text: String, singleUnit: Bool = false) -> [[UInt16]] {
+        if singleUnit {
+            let composed = text.precomposedStringWithCanonicalMapping
+            guard composed.unicodeScalars.allSatisfy({ $0.value <= UInt16.max }) else { return [] }
+            return composed.utf16.map { [$0] }
+        }
         var chunks: [[UInt16]] = []
         var chunk: [UInt16] = []
         for scalar in text.unicodeScalars {

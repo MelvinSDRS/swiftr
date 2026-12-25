@@ -83,19 +83,28 @@ dmg="$out/Swiftr-$version.dmg"
 # Signing: the team's Developer ID Application certificate.
 team=${SWIFTR_TEAM:-$(git config --get swiftr.team || true)}
 [ -n "$team" ] || fail "no team: git config swiftr.team <TEAM_ID>"
-identity=$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Developer ID Application: .*($team)\)\".*/\1/p" | head -1)
+# A renewed certificate has the same name as the one it replaces, and codesign refuses an ambiguous name:
+# sign by SHA-1, with the one that expires last.
+identity=""
+ends=0
+for hash in $(security find-identity -v -p codesigning | sed -n "s/^ *[0-9]*) \([0-9A-F]*\) \"Developer ID Application: .*($team)\".*/\1/p"); do
+    expiry=$(security find-certificate -a -c "Developer ID Application" -Z -p |
+        awk -v hash="$hash" '/^SHA-1/ { mine = $NF == hash } mine && !/^SHA/' | openssl x509 -noout -enddate | cut -d= -f2)
+    expiry=$(LC_ALL=C date -j -f "%b %e %T %Y %Z" "$expiry" +%s)
+    if [ "$expiry" -gt "$ends" ]; then identity=$hash ends=$expiry; fi
+done
 [ -n "$identity" ] || fail "no \"Developer ID Application\" certificate of team $team in the keychain (Xcode › Settings › Accounts › Manage Certificates)"
-if ! security find-certificate -c "$identity" -p | openssl x509 -noout -checkend 5184000 > /dev/null; then
-    ends=$(security find-certificate -c "$identity" -p | openssl x509 -noout -enddate | cut -d= -f2)
-    echo "warning: \"$identity\" expires $ends; make a new one before then." >&2
+if [ $((ends - $(date +%s))) -lt 5184000 ]; then
+    echo "warning: the Developer ID certificate expires $(date -r "$ends" +%Y-%m-%d); make a new one before then." >&2
 fi
 
 # Notarizing: an App Store Connect API key.
 key_id=${SWIFTR_NOTARY_KEY_ID:-}
 issuer=${SWIFTR_NOTARY_ISSUER:-}
 if command -v asc > /dev/null 2>&1; then
-    [ -n "$key_id" ] || key_id=$(asc auth status 2> /dev/null | sed -n 's/.*"keyId":"\([^"]*\)","isDefault":true.*/\1/p')
-    [ -n "$issuer" ] || issuer=$(asc auth issuer-id 2> /dev/null || true)
+    # No keyboard (< /dev/null): in a terminal, asc goes through a keychain prompt and no longer finds the key.
+    [ -n "$key_id" ] || key_id=$(asc auth status < /dev/null 2> /dev/null | sed -n 's/.*"keyId":"\([^"]*\)","isDefault":true.*/\1/p')
+    [ -n "$issuer" ] || issuer=$(asc auth issuer-id < /dev/null 2> /dev/null || true)
 fi
 key=${SWIFTR_NOTARY_KEY:-$HOME/.appstoreconnect/private_keys/AuthKey_$key_id.p8}
 [ -n "$key_id" ] && [ -n "$issuer" ] && [ -f "$key" ] ||
@@ -211,7 +220,7 @@ make_release() {
     <key>method</key><string>developer-id</string>
     <key>teamID</key><string>$team</string>
     <key>signingStyle</key><string>manual</string>
-    <key>signingCertificate</key><string>Developer ID Application</string>
+    <key>signingCertificate</key><string>$identity</string>
 </dict>
 </plist>
 EOF

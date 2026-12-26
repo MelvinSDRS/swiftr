@@ -56,6 +56,7 @@ struct DeliveredPictures: View {
     let pictures: [TranscriptImage]
     let size: Double
     @State private var shown: URL?
+    @State private var opened = 0
 
     var body: some View {
         let gap = size * 0.75
@@ -63,7 +64,10 @@ struct DeliveredPictures: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: size * 16), spacing: gap)], alignment: .leading, spacing: gap) {
             ForEach(pictures, id: \.url) { picture in
                 GeometryReader { cell in
-                    Button { shown = picture.url } label: {
+                    Button {
+                        shown = picture.url
+                        opened += 1
+                    } label: {
                         PictureThumb(picture: picture, width: cell.size.width, height: height, crop: false, corner: size * 0.62)
                     }
                     .buttonStyle(.plain)
@@ -74,6 +78,7 @@ struct DeliveredPictures: View {
                 .frame(height: height)
             }
         }
+        .environment(\.picturesOpened, opened)
         .quickLookPreview($shown, in: pictures.map(\.url))
     }
 }
@@ -104,13 +109,34 @@ private struct PictureRow<Thumb: View>: View {
     let spacing: Double
     @ViewBuilder let thumb: (TranscriptImage) -> Thumb
     @State private var shown: URL?
+    @State private var opened = 0
+
+    /// A picture and how many times it came before in the row. Named so, not
+    /// by its place: older messages bring pictures in before it, and each
+    /// thumbnail stays with its own.
+    private struct Place: Hashable {
+        let picture: TranscriptImage
+        let before: Int
+    }
+
+    private var places: [Place] {
+        var seen: [TranscriptImage: Int] = [:]
+        return pictures.map { picture in
+            let before = seen[picture, default: 0]
+            seen[picture] = before + 1
+            return Place(picture: picture, before: before)
+        }
+    }
 
     var body: some View {
         let row = HStack(alignment: .bottom, spacing: spacing) {
-            ForEach(Array(pictures.enumerated()), id: \.offset) { _, picture in
-                Button { shown = picture.url } label: { thumb(picture) }
+            ForEach(places, id: \.self) { place in
+                Button {
+                    shown = place.picture.url
+                    opened += 1
+                } label: { thumb(place.picture) }
                     .buttonStyle(.plain)
-                    .help(picture.url.lastPathComponent)
+                    .help(place.picture.url.lastPathComponent)
             }
         }
         ViewThatFits(in: .horizontal) {
@@ -118,8 +144,15 @@ private struct PictureRow<Thumb: View>: View {
             ScrollView(.horizontal) { row }
                 .scrollIndicators(.never)
         }
+        .environment(\.picturesOpened, opened)
         .quickLookPreview($shown, in: pictures.map(\.url))
     }
+}
+
+private extension EnvironmentValues {
+    /// How many times a picture of the row was opened. Quick Look reads the
+    /// files as they are now: each time, the thumbnails look at theirs again.
+    @Entry var picturesOpened = 0
 }
 
 /// One picture, drawn from a copy made small enough for its box: filling
@@ -131,8 +164,22 @@ struct PictureThumb: View {
     /// Fills the box, cut to it; else whole, as small as it needs.
     let crop: Bool
     let corner: Double
-    @State private var image: CGImage?
-    @State private var failed = false
+    @Environment(\.picturesOpened) private var opened
+    @State private var loaded: Loaded?
+
+    /// What was read, and from which file; no image when it couldn't be.
+    private struct Loaded {
+        let file: PictureFile
+        let image: CGImage?
+    }
+
+    private struct Check: Hashable {
+        let picture: TranscriptImage
+        let opened: Int
+    }
+
+    private var image: CGImage? { loaded?.file.url == picture.url ? loaded?.image : nil }
+    private var failed: Bool { loaded?.file.url == picture.url && loaded?.image == nil }
 
     init(picture: TranscriptImage, width: Double, height: Double, crop: Bool, corner: Double) {
         self.picture = picture
@@ -141,7 +188,9 @@ struct PictureThumb: View {
         self.crop = crop
         self.corner = corner
         // Drawn before at this size: no blank frame while it loads again.
-        _image = State(initialValue: PictureCache.cached(picture.url, box: Self.box(width, height), crop: crop))
+        let file = PictureFile(picture.url)
+        _loaded = State(initialValue: PictureCache.cached(file, box: Self.box(width, height), crop: crop)
+            .map { Loaded(file: file, image: $0) })
     }
 
     /// The box in pixels, for a screen at twice the points.
@@ -172,10 +221,12 @@ struct PictureThumb: View {
                 .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
         }
         .contentShape(.rect(cornerRadius: corner))
-        .task(id: picture) {
-            guard image == nil else { return }
-            image = await PictureCache.thumbnail(picture.url, box: Self.box(width, height), crop: crop)
-            failed = image == nil
+        .task(id: Check(picture: picture, opened: opened)) {
+            let file = PictureFile(picture.url)
+            guard image == nil || loaded?.file != file else { return }
+            let image = await PictureCache.thumbnail(file, box: Self.box(width, height), crop: crop)
+            guard !Task.isCancelled else { return }
+            loaded = Loaded(file: file, image: image)
         }
     }
 
@@ -190,6 +241,29 @@ struct PictureThumb: View {
     }
 }
 
+/// A picture's file as it is now. Its path alone doesn't say which picture
+/// it holds: agents write one screenshot after another to the same path.
+struct PictureFile: Hashable {
+    let url: URL
+    private var inode: UInt64 = 0
+    private var bytes: Int64 = 0
+    private var seconds = 0
+    private var nanoseconds = 0
+
+    init(_ url: URL) {
+        self.url = url
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { return }
+        inode = info.st_ino
+        bytes = info.st_size
+        seconds = info.st_mtimespec.tv_sec
+        nanoseconds = info.st_mtimespec.tv_nsec
+    }
+
+    /// Names this file with what it holds now.
+    nonisolated var key: String { "\(url.path)@\(inode).\(bytes).\(seconds).\(nanoseconds)" }
+}
+
 /// Small copies of pictures, made once per size and kept while memory allows.
 enum PictureCache {
     /// NSCache is safe from any thread.
@@ -199,20 +273,20 @@ enum PictureCache {
         return cache
     }()
 
-    private nonisolated static func key(_ url: URL, _ box: CGSize, _ crop: Bool) -> NSString {
-        "\(url.path)#\(Int(box.width))x\(Int(box.height))\(crop ? "c" : "")" as NSString
+    private nonisolated static func key(_ file: PictureFile, _ box: CGSize, _ crop: Bool) -> NSString {
+        "\(file.key)#\(Int(box.width))x\(Int(box.height))\(crop ? "c" : "")" as NSString
     }
 
-    static func cached(_ url: URL, box: CGSize, crop: Bool) -> CGImage? {
-        cache.object(forKey: key(url, box, crop))
+    static func cached(_ file: PictureFile, box: CGSize, crop: Bool) -> CGImage? {
+        cache.object(forKey: key(file, box, crop))
     }
 
     /// A copy just big enough to fill `box` (`crop`) or to fit in it,
     /// turned as the picture says; nil when the file is gone or no picture.
-    static func thumbnail(_ url: URL, box: CGSize, crop: Bool) async -> CGImage? {
-        if let hit = cached(url, box: box, crop: crop) { return hit }
+    static func thumbnail(_ file: PictureFile, box: CGSize, crop: Bool) async -> CGImage? {
+        if let hit = cached(file, box: box, crop: crop) { return hit }
         let made = await Task.detached(priority: .userInitiated) { () -> SendableImage? in
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+            guard let source = CGImageSourceCreateWithURL(file.url as CFURL, nil),
                   let size = pixelSize(source), size.width > 0, size.height > 0
             else { return nil }
             // The longest side that makes the other cover the box, or fit it; never bigger than the picture.
@@ -224,7 +298,7 @@ enum PictureCache {
                 kCGImageSourceShouldCacheImmediately: true,
             ]
             guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-            cache.setObject(image, forKey: key(url, box, crop), cost: image.bytesPerRow * image.height)
+            cache.setObject(image, forKey: key(file, box, crop), cost: image.bytesPerRow * image.height)
             return SendableImage(image: image)
         }.value
         return made?.image

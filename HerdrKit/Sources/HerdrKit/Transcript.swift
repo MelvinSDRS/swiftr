@@ -767,7 +767,8 @@ public struct Transcript: Sendable {
                         guard attachment["isImage"] as? Bool == true,
                               attachment["pathValidated"] as? Bool == true,
                               let path = attachment["path"] as? String, path.hasPrefix("/") else { return nil }
-                        return TranscriptImage(url: URL(filePath: path))
+                        return SentPictures.picture(path: path, sha256: attachment["content_sha256"] as? String, size: attachment["size"] as? Int,
+                                                    sent: line.time.map { Date(timeIntervalSince1970: $0) } ?? Date())
                     }
                     result.pictures += pictures
                     result.images += pictures.count

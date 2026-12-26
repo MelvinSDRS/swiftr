@@ -575,9 +575,7 @@ final class TranscriptFeed {
         }
         return await Task.detached(priority: .userInitiated) { () -> ClaudeSession? in
             guard let shown = ClaudeWatch.shownSession(pid: pid, argv: argv, title: title) else { return nil }
-            var url = shown.folder.appending(path: "projects/\(ClaudeProject.folderName(for: shown.cwd))/\(shown.id).jsonl")
-            if !FileManager.default.fileExists(atPath: url.path), let found = ClaudeWatch.transcript(of: shown.id) { url = found }
-            return ClaudeSession(id: shown.id, pid: pid, machine: nil, path: url.path, job: shown.job)
+            return ClaudeSession(id: shown.id, pid: pid, machine: nil, path: shown.transcript.path, job: shown.job)
         }.value
     }
 

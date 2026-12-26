@@ -29,6 +29,10 @@ final class ClaudeWatch {
     /// tab key → its terminals that ended lately.
     @ObservationIgnored private var ended: [String: [(at: Date, tab: ClosedTab)]] = [:]
     @ObservationIgnored private var tickTask: Task<Void, Never>?
+    /// address → the transcript its Claude writes, on this Mac.
+    @ObservationIgnored private var transcripts: [String: String] = [:]
+    @ObservationIgnored private let sentPictures = SentPictureWatch()
+    @ObservationIgnored private var sentPicturesCleaned: Date?
 
     /// How many closed tabs the stack keeps.
     static let maxClosed = 20
@@ -39,6 +43,8 @@ final class ClaudeWatch {
 
     init(model: AppModel) {
         self.model = model
+        // Before any conversation is read.
+        SentPictures.folder = stateFolder.appending(path: "Sent Pictures", directoryHint: .isDirectory)
     }
 
     private var isDefaultCore: Bool { model.endpoint.session == "default" }
@@ -88,9 +94,24 @@ final class ClaudeWatch {
     }
 
     private func tick() {
+        cleanSentPictures()
         guard model.link == .connected else { return }
         refreshSessions()
         checkRuns()
+        keepSentPictures()
+    }
+
+    /// Copies the pictures the Claudes on this Mac send, as they send them.
+    private func keepSentPictures() {
+        let live = model.store.all.filter { $0.isLive && $0.machine == nil && Self.resumable($0) == .claude }
+        sentPictures.follow(Set(live.compactMap { transcripts[$0.address] }))
+    }
+
+    /// At launch, then once a day.
+    private func cleanSentPictures() {
+        if let at = sentPicturesCleaned, Date().timeIntervalSince(at) < 86400 { return }
+        sentPicturesCleaned = Date()
+        Task.detached(priority: .utility) { SentPictures.removeOld() }
     }
 
     private func forget(_ address: String) {
@@ -99,6 +120,7 @@ final class ClaudeWatch {
         folders[address] = nil
         titles[address] = nil
         shellSince[address] = nil
+        transcripts[address] = nil
     }
 
     // MARK: Tab titles
@@ -152,6 +174,7 @@ final class ClaudeWatch {
             Task {
                 let result = await Self.lookUp(agent, pid: fg.pid, argv: fg.argv, cwd: fg.cwd, machine: machine, title: title, connection: c)
                 lookingUp.remove(address)
+                transcripts[address] = result.transcript
                 if agent == .claude { seedTitle(result.title, of: address) }
                 let resumed = agent == .codex ? model.feeds.existing(address)?.resumedCodexSession(pid: fg.pid, latestID: result.id) : nil
                 if let id = resumed?.id ?? result.id ?? agent.resumedSession(fg.argv) {
@@ -167,34 +190,38 @@ final class ClaudeWatch {
     }
 
     /// The session an agent runs, from its own files, and Claude's title;
-    /// `job`: the daemon job a Claude only shows (`title`: its terminal's).
+    /// `job`: the daemon job a Claude only shows (`title`: its terminal's);
+    /// `transcript`: the file a Claude on this Mac writes.
     nonisolated static func lookUp(_ agent: ResumableAgent, pid: Int, argv: [String], cwd: String, machine: String?, title: String? = nil,
-                                   connection c: CoreConnection) async -> (id: String?, title: String?, job: String?) {
+                                   connection c: CoreConnection) async -> (id: String?, title: String?, job: String?, transcript: String?) {
         switch agent {
         case .claude:
             if let machine {
                 let r = try? await c.call("file.read", ["on": .string(machine), "path": .string("\(remoteConfig)/sessions/\(pid).json")])
                 let info = r?["text"]?.string.flatMap(SessionFile.init(json:))
-                return (info?.id, info?.name, nil)
+                return (info?.id, info?.name, nil, nil)
             }
-            let shown = await Task.detached(priority: .utility) { shownSession(pid: pid, argv: argv, title: title) }.value
-            return (shown?.id, shown?.name, shown?.job)
+            let (shown, transcript) = await Task.detached(priority: .utility) {
+                let shown = shownSession(pid: pid, argv: argv, title: title)
+                return (shown, shown?.transcript.path)
+            }.value
+            return (shown?.id, shown?.name, shown?.job, transcript)
         case .codex:
-            return (await TranscriptFeed.findCodexSession(pid: pid, argv: argv, cwd: cwd, machine: machine, connection: c)?.id, nil, nil)
+            return (await TranscriptFeed.findCodexSession(pid: pid, argv: argv, cwd: cwd, machine: machine, connection: c)?.id, nil, nil, nil)
         case .opencode:
             if let machine {
-                return (await TranscriptFeed.findRemoteOpenCodeSession(pid: pid, argv: argv, cwd: cwd, machine: machine, connection: c).session?.id, nil, nil)
+                return (await TranscriptFeed.findRemoteOpenCodeSession(pid: pid, argv: argv, cwd: cwd, machine: machine, connection: c).session?.id, nil, nil, nil)
             }
-            return (await TranscriptFeed.findOpenCodeSession(pid: pid, argv: argv, cwd: cwd)?.id, nil, nil)
+            return (await TranscriptFeed.findOpenCodeSession(pid: pid, argv: argv, cwd: cwd)?.id, nil, nil, nil)
         case .gemini:
             // The chat file's name holds a short id; `--resume` wants the whole one, inside.
-            guard let chat = await TranscriptFeed.findGeminiSession(pid: pid, cwd: cwd, machine: machine, connection: c) else { return (nil, nil, nil) }
+            guard let chat = await TranscriptFeed.findGeminiSession(pid: pid, cwd: cwd, machine: machine, connection: c) else { return (nil, nil, nil, nil) }
             if let machine {
                 let r = try? await c.call("file.read", ["on": .string(machine), "path": .string(chat.path), "offset": 1, "limit": 1])
-                return (r?["text"]?.string.flatMap(GeminiFiles.sessionID(start:)), nil, nil)
+                return (r?["text"]?.string.flatMap(GeminiFiles.sessionID(start:)), nil, nil, nil)
             }
             let path = chat.path
-            return (await Task.detached(priority: .utility) { GeminiFiles.sessionID(of: URL(filePath: path)) }.value, nil, nil)
+            return (await Task.detached(priority: .utility) { GeminiFiles.sessionID(of: URL(filePath: path)) }.value, nil, nil, nil)
         }
     }
 
@@ -438,6 +465,13 @@ final class ClaudeWatch {
         let cwd: String
         /// The configuration folder that keeps it.
         let folder: URL
+
+        /// Its transcript; not there yet before the first message.
+        var transcript: URL {
+            let url = folder.appending(path: "projects/\(ClaudeProject.folderName(for: cwd))/\(id).jsonl")
+            if !FileManager.default.fileExists(atPath: url.path), let found = ClaudeWatch.transcript(of: id) { return found }
+            return url
+        }
     }
 
     /// The conversation a Claude on this Mac shows: its own session, or a job
